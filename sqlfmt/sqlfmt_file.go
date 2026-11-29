@@ -2,131 +2,116 @@ package sqlfmt
 
 import (
 	"bytes"
-	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 	"go/ast"
 	"go/format"
 	"go/parser"
-	"go/printer"
 	"go/token"
-	"golang.org/x/tools/go/ast/astutil"
-	"log"
+	"strconv"
 	"strings"
+
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 )
 
-// FormatFile formats SQL statement in .go file
+// FormatFile formats SQL string literals in database/sql calls and SQL const/var declarations within a Go source file.
 func FormatFile(filename string, src []byte, options *formatters.Options) ([]byte, error) {
-
-	// Prepare file set
-	fileSet := token.NewFileSet()
-
-	// Parse files
-	f, errParse := parser.ParseFile(fileSet, filename, src, parser.ParseComments)
-	if errParse != nil {
-		return nil, errParse
+	if options == nil {
+		options = formatters.DefaultOptions()
 	}
 
-	// Inspect file, search applicable SQL strings, format them accordingly and replace them
-	ast.Inspect(f, func(n ast.Node) bool {
-		sql, found := astFind(n)
-		if found {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
 
-			// Clean string from quotation
-			quoteChar := ""
-			if strings.HasPrefix(sql, "`") && strings.HasSuffix(sql, "`") {
-				quoteChar = "`"
-				sql = strings.Trim(sql, "`")
-			} else if strings.HasPrefix(sql, "'") && strings.HasSuffix(sql, "'") {
-				quoteChar = "'"
-				sql = strings.Trim(sql, "'")
-			} else if strings.HasPrefix(sql, `"`) && strings.HasSuffix(sql, `"`) {
-				quoteChar = `"`
-				sql = strings.Trim(sql, `"`)
+	var firstErr error
+	ast.Inspect(file, func(n ast.Node) bool {
+		if firstErr != nil {
+			return false
+		}
+
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := node.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
 			}
 
-			// Format SQL string
-			sqlFormatted, errFormat := Format(sql, options)
-			if errFormat != nil {
+			var sqlArgIdx int
+			switch sel.Sel.Name {
+			case "QueryRow", "Query", "Exec", "Prepare":
+				sqlArgIdx = 0
+			case "QueryRowContext", "QueryContext", "ExecContext", "PrepareContext":
+				sqlArgIdx = 1
+			default:
+				return true
+			}
 
-				// Log invalid queries for debugging
-				log.Println(errFormat)
-				log.Println(strings.Trim(strings.Trim(sql, "\n"), " "))
-			} else {
-				astReplace(n, quoteChar+sqlFormatted+quoteChar)
+			if len(node.Args) <= sqlArgIdx {
+				return true
+			}
+
+			lit, ok := node.Args[sqlArgIdx].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+
+			if err := formatBasicLit(lit, options); err != nil {
+				firstErr = err
+				return false
+			}
+
+		case *ast.ValueSpec:
+			for i, name := range node.Names {
+				if i >= len(node.Values) {
+					break
+				}
+				lower := strings.ToLower(name.Name)
+				if !strings.Contains(lower, "query") && !strings.Contains(lower, "sql") {
+					continue
+				}
+				lit, ok := node.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				if err := formatBasicLit(lit, options); err != nil {
+					firstErr = err
+					return false
+				}
 			}
 		}
+
 		return true
 	})
 
-	// Prepare
+	if firstErr != nil {
+		return nil, firstErr
+	}
+
 	var buf bytes.Buffer
-
-	if errPrint := printer.Fprint(&buf, fileSet, f); errPrint != nil {
-		return nil, errPrint
+	if err := format.Node(&buf, fset, file); err != nil {
+		return nil, err
 	}
 
-	// Format buffer
-	out, errSource := format.Source(buf.Bytes())
-	if errSource != nil {
-		return nil, errSource
-	}
-
-	// Return output
-	return out, nil
+	return buf.Bytes(), nil
 }
 
-// astFind searches an ast node for SQL strings as function arguments to be formatted
-func astFind(n ast.Node) (string, bool) {
-	ce, ok := n.(*ast.CallExpr)
-	if !ok {
-		return "", false
-	}
-	se, ok := ce.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return "", false
+func formatBasicLit(lit *ast.BasicLit, options *formatters.Options) error {
+	rawSQL, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return err
 	}
 
-	// check func name
-	ok = astTarget(se.Sel.Name)
-	if !ok {
-		return "", false
+	formatted, err := Format(rawSQL, options)
+	if err != nil {
+		return err
 	}
 
-	// check length of the parameter
-	// this is not for parsing "url.Query()"
-	// FIXME: very adhoc
-	if len(ce.Args) == 0 {
-		return "", false
+	if strings.HasPrefix(lit.Value, "`") && !strings.Contains(formatted, "`") {
+		lit.Value = "`" + options.Newline + formatted + "`"
+	} else {
+		lit.Value = strconv.Quote(formatted)
 	}
 
-	// SQL statement should appear in the first parameter
-	arg, ok := ce.Args[0].(*ast.BasicLit)
-	if !ok {
-		return "", false
-	}
-
-	// Return value
-	return arg.Value, true
-}
-
-// astTarget checks whether the function name is part of the intended functions.
-// E.g., "Exec(string, ... any type)", "Query(string, ... any type)" and "QueryRow(string, ... any type)"
-func astTarget(name string) bool {
-	switch name {
-	case "Exec", "Query", "QueryRow":
-		return true
-	}
-	return false
-}
-
-// astReplace replaces an ast node with the given SQL string
-func astReplace(n ast.Node, sql string) {
-	replaceFunc := func(cr *astutil.Cursor) bool {
-		switch crNode := cr.Node().(type) {
-		case *ast.CallExpr:
-			b := crNode.Args[0].(*ast.BasicLit)
-			b.Value = sql
-		}
-		return true
-	}
-	astutil.Apply(n, replaceFunc, nil)
+	return nil
 }
