@@ -8,7 +8,7 @@
 
 Beyond standard SQL clauses, this fork adds support for MariaDB-specific syntax, keywords, functions, and data types:
 
-- **Identifiers & Comments:** Backtick-quoted identifiers (`` `table`.`column` ``, including escaped `` `` ``), `#` single-line comments, `--`, `//`, and `/* ... */` block comments.
+- **Identifiers & Comments:** Backtick-quoted identifiers (`` `table`.`column` ``, including escaped ``` `` ```), `#` single-line comments, `--`, `//`, and `/* ... */` block comments.
 - **DML & Clauses:** `INSERT ... ON DUPLICATE KEY UPDATE`, `REPLACE INTO`, `INSERT ... RETURNING`, `STRAIGHT_JOIN`, `SQL_CALC_FOUND_ROWS`, `SQL_NO_CACHE`, `SQL_CACHE`, `HIGH_PRIORITY`, `LOW_PRIORITY`, `DELAYED`, `QUICK`, `IGNORE`, `USE`, and `LOCK IN SHARE MODE`.
 - **Operators & Variables:** MariaDB NULL-safe equality (`<=>`), bitwise shifts (`<<`, `>>`), user variable assignments (`:=`), and compact `user@host` identifiers (`'app_user'@'localhost'`).
 - **Functions & Types:** Built-in MariaDB JSON (`JSON_VALUE`, `JSON_EXTRACT`, `JSON_UNQUOTE`, `JSON_EXISTS`, etc.), date/time, string, crypto, window, and niladic functions (`CURRENT_TIMESTAMP`, `LOCALTIME`, etc.), plus MariaDB column types and attributes (`TINYINT`, `MEDIUMINT`, `BIGINT`, `LONGTEXT`, `LONGBLOB`, `DATETIME`, `ENUM`, `JSON`, `UUID`, `INET4`, `INET6`, `UNSIGNED`, `ZEROFILL`, `AUTO_INCREMENT`).
