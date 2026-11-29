@@ -22,7 +22,7 @@ var (
 	doDiff  = flag.Bool("d", false, "display diffs instead of rewriting files")
 	options = &formatters.Options{
 		Padding:    "",
-		Indent:     "  ",
+		Indent:     "\t",
 		Newline:    "\n",
 		Whitespace: " ",
 	}
@@ -30,7 +30,6 @@ var (
 
 func init() {
 	flag.StringVar(&options.Padding, "padding", "", "define a string to use for left-padding the output.")
-	flag.StringVar(&options.Indent, "indent", "  ", "define a string to use for indentation.")
 	flag.StringVar(&options.Newline, "newline", "\n", "define a string to use for line breaks.")
 	flag.StringVar(&options.Whitespace, "whitespace", " ", "define a string to use as a whitespace between values.")
 }

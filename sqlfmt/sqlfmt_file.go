@@ -24,6 +24,8 @@ func FormatFile(filename string, src []byte, options *formatters.Options) ([]byt
 		return nil, err
 	}
 
+	srcLines := strings.Split(string(src), "\n")
+
 	var firstErr error
 	ast.Inspect(file, func(n ast.Node) bool {
 		if firstErr != nil {
@@ -56,7 +58,8 @@ func FormatFile(filename string, src []byte, options *formatters.Options) ([]byt
 				return true
 			}
 
-			if err := formatBasicLit(lit, options); err != nil {
+			baseIndent := lineLeadingTabs(srcLines, fset.Position(lit.Pos()).Line)
+			if err := formatBasicLit(lit, options, baseIndent); err != nil {
 				firstErr = err
 				return false
 			}
@@ -74,7 +77,8 @@ func FormatFile(filename string, src []byte, options *formatters.Options) ([]byt
 				if !ok || lit.Kind != token.STRING {
 					continue
 				}
-				if err := formatBasicLit(lit, options); err != nil {
+				baseIndent := lineLeadingTabs(srcLines, fset.Position(lit.Pos()).Line)
+				if err := formatBasicLit(lit, options, baseIndent); err != nil {
 					firstErr = err
 					return false
 				}
@@ -96,19 +100,41 @@ func FormatFile(filename string, src []byte, options *formatters.Options) ([]byt
 	return buf.Bytes(), nil
 }
 
-func formatBasicLit(lit *ast.BasicLit, options *formatters.Options) error {
+func lineLeadingTabs(lines []string, lineNum int) string {
+	if lineNum < 1 || lineNum > len(lines) {
+		return ""
+	}
+	line := lines[lineNum-1]
+	tabs := 0
+	for tabs < len(line) && line[tabs] == '\t' {
+		tabs++
+	}
+	return strings.Repeat("\t", tabs)
+}
+
+func formatBasicLit(lit *ast.BasicLit, options *formatters.Options, baseIndent string) error {
 	rawSQL, err := strconv.Unquote(lit.Value)
 	if err != nil {
 		return err
 	}
 
-	formatted, err := Format(rawSQL, options)
+	tabOpts := *options
+	tabOpts.Indent = "\t"
+
+	formatted, err := Format(rawSQL, &tabOpts)
 	if err != nil {
 		return err
 	}
 
 	if strings.HasPrefix(lit.Value, "`") && !strings.Contains(formatted, "`") {
-		lit.Value = "`" + options.Newline + formatted + "`"
+		blockIndent := baseIndent + "\t"
+		sqlLines := strings.Split(formatted, "\n")
+		for i, line := range sqlLines {
+			if strings.TrimSpace(line) != "" {
+				sqlLines[i] = blockIndent + line
+			}
+		}
+		lit.Value = "`" + options.Newline + strings.Join(sqlLines, options.Newline) + "`"
 	} else {
 		lit.Value = strconv.Quote(formatted)
 	}
