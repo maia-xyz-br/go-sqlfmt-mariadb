@@ -22,13 +22,13 @@ This repository is a MariaDB-focused fork of [noneymous/go-sqlfmt](https://githu
 Install the CLI binary:
 
 ```bash
-go install [github.com/maia-xyz-br/go-sqlfmt-mariadb@latest](https://github.com/maia-xyz-br/go-sqlfmt-mariadb@latest)
+go install github.com/maia-xyz-br/go-sqlfmt-mariadb@latest
 ```
 
 Or add the library to your Go module:
 
 ```bash
-go get [github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt](https://github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt)
+go get github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt
 ```
 
 ## Example Usage (Go String)
@@ -39,8 +39,8 @@ package main
 import (
 	"fmt"
 
-	"[github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt](https://github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt)"
-	"[github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters](https://github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters)"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 )
 
 func main() {
