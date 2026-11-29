@@ -2,7 +2,7 @@ package formatters
 
 import (
 	"bytes"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 const maxReturningClausesPerLine = 2
@@ -33,9 +33,10 @@ func (formatter *Returning) Format(buf *bytes.Buffer, parent []Formatter, parent
 	for _, el := range elements {
 		switch t := el.(type) {
 		case Token:
-			if t.Type == lexer.IDENT {
+			switch t.Type {
+			case lexer.IDENT:
 				clauses++
-			} else if t.Type == lexer.COMMENT {
+			case lexer.COMMENT:
 				clauses = 999 // Format like if there were many clauses to make space for comments
 			}
 		}

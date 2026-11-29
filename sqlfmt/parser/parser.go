@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/formatters"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 const joinStartRange = 3
@@ -52,6 +52,8 @@ func NewParser(tokens []lexer.Token, options *formatters.Options) (*Parser, erro
 	// Create initial Parser with according type, tokens and end types
 	firstTokenType := tokens[0].Type
 	switch firstTokenType {
+	case lexer.ON:
+		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfSet}, nil
 	case lexer.COMMENT: // Just in case SQL query starts with comment. Otherwise, comment wouldn't be first token.
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfComment}, nil
 	case lexer.SELECT:
@@ -60,7 +62,7 @@ func NewParser(tokens []lexer.Token, options *formatters.Options) (*Parser, erro
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfFrom}, nil
 	case lexer.CASE:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfCase}, nil
-	case lexer.JOIN, lexer.INNER, lexer.OUTER, lexer.LEFT, lexer.RIGHT, lexer.NATURAL, lexer.CROSS:
+	case lexer.JOIN, lexer.INNER, lexer.OUTER, lexer.LEFT, lexer.RIGHT, lexer.NATURAL, lexer.CROSS, lexer.STRAIGHT_JOIN:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfJoin}, nil
 	case lexer.WHERE:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfWhere}, nil
@@ -94,8 +96,10 @@ func NewParser(tokens []lexer.Token, options *formatters.Options) (*Parser, erro
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfDelete}, nil
 	case lexer.DROP:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfDrop}, nil
-	case lexer.INSERT:
+	case lexer.INSERT, lexer.REPLACE:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfInsert}, nil
+	case lexer.USE:
+		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfUse}, nil
 	case lexer.VALUES:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfValues}, nil
 	case lexer.FUNCTION:
@@ -108,8 +112,6 @@ func NewParser(tokens []lexer.Token, options *formatters.Options) (*Parser, erro
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfWith}, nil
 	case lexer.SHOW:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfShow}, nil
-	case lexer.DISCARD:
-		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfDiscard}, nil
 	case lexer.BEGIN:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfBegin}, nil
 	case lexer.SAVEPOINT:
@@ -122,12 +124,6 @@ func NewParser(tokens []lexer.Token, options *formatters.Options) (*Parser, erro
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfCommit}, nil
 	case lexer.ANALYZE:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfAnalyze}, nil
-	case lexer.VACUUM:
-		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfVacuum}, nil
-	case lexer.RESET:
-		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfReset}, nil
-	case lexer.COPY:
-		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfCopy}, nil
 	case lexer.EXPLAIN:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfExplain}, nil
 	case lexer.DEALLOCATE:
@@ -136,14 +132,10 @@ func NewParser(tokens []lexer.Token, options *formatters.Options) (*Parser, erro
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfGrant}, nil
 	case lexer.REVOKE:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfRevoke}, nil
-	case lexer.REINDEX:
-		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfReindex}, nil
 	case lexer.DECLARE:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfDeclare}, nil
 	case lexer.CLOSE:
 		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfClose}, nil
-	case lexer.DO:
-		return &Parser{options: options, tokens: tokens, endTypes: lexer.EndOfDo}, nil
 	default:
 		return nil, fmt.Errorf("invalid start token '%s'", tokens[0].Value)
 	}
@@ -164,12 +156,9 @@ func (r *Parser) Parse() ([]formatters.Formatter, error) {
 
 	// Iterate and process segments until EOF is reached. Sequential segments are processed by this loop.
 	// Nested segments are recursively processed by parseSegment().
-	for {
+	for r.tokens[offset].Type != lexer.EOF {
 
 		// Stop processing at EOF
-		if r.tokens[offset].Type == lexer.EOF {
-			break
-		}
 
 		// Prepare parser for segment
 		segmentParser, errSegmentParser := NewParser(r.tokens[offset:], r.options)
@@ -411,6 +400,11 @@ func (r *Parser) isNewSegment(idx int) bool {
 		}
 	}
 
+	// Trigger a new segment on MariaDB's "ON DUPLICATE KEY UPDATE"
+	if tokenCurrent.Type == lexer.ON && strings.EqualFold(tokenNext.Value, "DUPLICATE") {
+		return true
+	}
+
 	// Return false as a fallback if no case for subsegment could be made
 	return false
 }
@@ -436,8 +430,12 @@ func (r *Parser) buildFormatter() formatters.Formatter {
 		return &formatters.Select{Options: r.options, Elements: elements}
 	case lexer.FROM:
 		return &formatters.From{Options: r.options, Elements: elements}
-	case lexer.JOIN, lexer.INNER, lexer.OUTER, lexer.LEFT, lexer.RIGHT, lexer.NATURAL, lexer.CROSS:
+	case lexer.JOIN, lexer.INNER, lexer.OUTER, lexer.LEFT, lexer.RIGHT, lexer.NATURAL, lexer.CROSS, lexer.STRAIGHT_JOIN:
 		return &formatters.Join{Options: r.options, Elements: elements}
+	case lexer.ON:
+		return &formatters.OnDuplicateKey{Options: r.options, Elements: elements}
+	case lexer.USE:
+		return &formatters.Generic{Options: r.options, Elements: elements}
 	case lexer.WHERE:
 		return &formatters.Where{Options: r.options, Elements: elements}
 	case lexer.AND:
@@ -460,7 +458,7 @@ func (r *Parser) buildFormatter() formatters.Formatter {
 		return &formatters.Returning{Options: r.options, Elements: elements}
 	case lexer.LOCK:
 		return &formatters.Lock{Options: r.options, Elements: elements}
-	case lexer.INSERT:
+	case lexer.INSERT, lexer.REPLACE:
 		return &formatters.Insert{Options: r.options, Elements: elements}
 	case lexer.VALUES:
 		return &formatters.Values{Options: r.options, Elements: elements}
@@ -504,9 +502,9 @@ func (r *Parser) buildFormatter() formatters.Formatter {
 		return &formatters.Type{Options: r.options, Elements: elements}
 
 	case lexer.CREATE, lexer.ALTER, lexer.UPDATE, lexer.DELETE, lexer.DROP,
-		lexer.SHOW, lexer.DISCARD, lexer.BEGIN, lexer.SAVEPOINT, lexer.RELEASE, lexer.ROLLBACK, lexer.COMMIT,
-		lexer.ANALYZE, lexer.VACUUM, lexer.RESET, lexer.COPY, lexer.EXPLAIN, lexer.DEALLOCATE, lexer.GRANT,
-		lexer.REVOKE, lexer.REINDEX, lexer.DECLARE, lexer.CLOSE, lexer.DO:
+		lexer.SHOW, lexer.BEGIN, lexer.SAVEPOINT, lexer.RELEASE, lexer.ROLLBACK, lexer.COMMIT,
+		lexer.ANALYZE, lexer.EXPLAIN, lexer.DEALLOCATE, lexer.GRANT,
+		lexer.REVOKE, lexer.DECLARE, lexer.CLOSE:
 		return &formatters.Generic{Options: r.options, Elements: elements}
 	}
 

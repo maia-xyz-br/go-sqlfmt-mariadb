@@ -2,7 +2,7 @@ package sqlfmt
 
 import (
 	"bytes"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/formatters"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 	"go/ast"
 	"go/format"
 	"go/parser"

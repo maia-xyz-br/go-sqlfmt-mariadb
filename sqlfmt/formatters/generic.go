@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Generic group formatter
@@ -94,7 +94,7 @@ func (formatter *Generic) write(buf *bytes.Buffer, token, previousToken, previou
 
 	// Any token following a line comment must start on a new line
 	if previousToken.IsLineComment() {
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 		return
 	}
 
@@ -105,20 +105,18 @@ func (formatter *Generic) write(buf *bytes.Buffer, token, previousToken, previou
 	// segment following the EXPLAIN segment. Break its leading keyword onto a new line, mirroring how
 	// SELECT/INSERT formatters newline their leading keyword, to avoid gluing to the prefix ("EXPLAINUPDATE").
 	case position == 0 && previousParentToken.Type == lexer.EXPLAIN:
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 
 	case position == 0:
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+		buf.WriteString(token.Value)
 
-	// Within a COPY statement, move the TO target clause onto its own line, mirroring
-	// how the FROM clause is broken out. This is scoped to COPY so other Generic
-	// statements (e.g. ROLLBACK TO SAVEPOINT) keep TO on the same line.
-	case token.Type == lexer.TO && formatter.isCopy():
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+	// Keep MariaDB user@host identifiers compact without spaces around '@'
+	case token.Value == "@" || previousToken.Value == "@":
+		buf.WriteString(token.Value)
 
 	// Write common token values
 	default:
-		buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+		fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
 	}
 }
 
@@ -138,16 +136,4 @@ func firstToken(f Formatter) Token {
 		}
 	}
 	return Token{}
-}
-
-// isCopy reports whether this Generic formatter represents a COPY statement,
-// determined by its first token element.
-func (formatter *Generic) isCopy() bool {
-	if len(formatter.Elements) == 0 {
-		return false
-	}
-	if token, ok := formatter.Elements[0].(Token); ok {
-		return token.Type == lexer.COPY
-	}
-	return false
 }

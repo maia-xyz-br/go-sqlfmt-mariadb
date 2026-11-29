@@ -1,150 +1,141 @@
 package sqlfmt
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/formatters"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/parser"
 	"strings"
+
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/parser"
 )
 
-// Format parse tokens, and build
-func Format(sql string, options *formatters.Options) (string, error) {
-
-	// Tokenize SQL query string
-	tokens, errTokenize := lexer.Tokenize(sql)
-	if errTokenize != nil {
-		return "", fmt.Errorf("tokenization error: %w", errTokenize)
+// Format formats a SQL string using the provided formatting options
+func Format(src string, options *formatters.Options) (string, error) {
+	if options == nil {
+		options = &formatters.Options{
+			Padding:    "",
+			Indent:     "  ",
+			Newline:    "\n",
+			Whitespace: " ",
+		}
 	}
 
-	// Parse tokens and group them into a sequence of query segments
-	tokensParsed, errParse := parser.Parse(tokens, options)
-	if errParse != nil {
-		return "", fmt.Errorf("parse error: %w", errParse)
+	tokens, err := lexer.Tokenize(src)
+	if err != nil {
+		return "", err
 	}
 
-	// Format parsed tokens into prettified and uniformly formatted SQL string
+	tokensParsed, err := parser.Parse(tokens, options)
+	if err != nil {
+		return "", err
+	}
+
 	var buf bytes.Buffer
-	for i, tokenParsed := range tokensParsed {
-		if err := tokenParsed.Format(&buf, tokensParsed, i); err != nil {
-			return "", err
+	for i, el := range tokensParsed {
+		switch v := el.(type) {
+		case formatters.Token:
+			buf.WriteString(v.Value)
+		case formatters.Formatter:
+			if err := v.Format(&buf, tokensParsed, i); err != nil {
+				return "", err
+			}
 		}
 	}
 
-	// Get formatted SQL string
-	sqlFormatted := strings.Trim(buf.String(), "\n")
-
-	// Add left spacing if desired
-	if options.Padding != "" {
-		sqlFormatted = addPadding(sqlFormatted, options.Padding)
+	res := strings.Trim(buf.String(), options.Newline)
+	if err := CompareSemantic(src, res); err != nil {
+		return "", fmt.Errorf("formatted SQL diverged semantically: %w", err)
 	}
 
-	// Safety check, compare if formatted query still has the same logic as input
-	if !CompareSemantic(sql, sqlFormatted) {
-		fmt.Println(sqlFormatted)
-		return "", fmt.Errorf("formatted result does not match input semantically")
-	}
-
-	// Return successfully formatted SQL string
-	return sqlFormatted, nil
+	return res, nil
 }
 
-// CompareSemantic compares a formatted SQL string with the original input and checks whether they are
-// logically still the same.
-func CompareSemantic(sql string, formattedSql string) bool {
+// CompareSemantic verifies that formatting did not alter non-whitespace, non-comment SQL tokens
+func CompareSemantic(before, after string) error {
+	cleanBefore := removeAllWhitespace(removeComments(before))
+	cleanAfter := removeAllWhitespace(removeComments(after))
 
-	// Unify inputs
-	before := removeSymbols(removeComments(sql))
-	after := removeSymbols(removeComments(formattedSql))
-
-	// CompareSemantic strings
-	if v := strings.Compare(before, after); v != 0 {
-		return false
+	if !strings.EqualFold(cleanBefore, cleanAfter) {
+		return fmt.Errorf("before: %q, after: %q", cleanBefore, cleanAfter)
 	}
-
-	// Return true if strings were equal
-	return true
+	return nil
 }
 
-// addPadding adds desired left-side padding to each line of the string
-func addPadding(s string, leftPadding string) string {
+func removeAllWhitespace(str string) string {
+	var b strings.Builder
+	var quoteChar rune
+	for _, c := range str {
+		if quoteChar == 0 && (c == '\'' || c == '"' || c == '`') {
+			quoteChar = c
+			b.WriteRune(c)
+			continue
+		} else if quoteChar != 0 {
+			if c == quoteChar {
+				quoteChar = 0
+			}
+			b.WriteRune(c)
+			continue
+		}
 
-	// Prepare result string
-	var result []string
-
-	// Prepare scanner
-	scanner := bufio.NewScanner(strings.NewReader(s))
-
-	// Scan over input string and format accordingly
-	for scanner.Scan() {
-		result = append(result, fmt.Sprintf("%s%s", leftPadding, scanner.Text()))
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			b.WriteRune(c)
+		}
 	}
-
-	// Return result
-	return strings.Join(result, "\n")
+	return b.String()
 }
 
-// removeComments removes one-line comments to make sure their formatting did not manipulate semantics,
-// e.g. by putting a part of the SQL query at the end of a one-line comment where it would be ignored.
 func removeComments(str string) string {
-	var strNew string
-	var quoted bool
-	var skip bool
-	for i, c := range str {
+	var strNew strings.Builder
+	var quoteChar rune
+	var skipLine bool
+	var skipBlock bool
 
-		// Don't remove quoted strings, even if they might contain comment indicators
-		if !quoted && c == '\'' {
-			quoted = true
-			strNew += string(c)
-			continue
-		} else if quoted && c == '\'' {
-			quoted = false
-			strNew += string(c)
-			continue
-		} else if quoted {
-			strNew += string(c)
-			continue
-		}
+	for i := 0; i < len(str); i++ {
+		c := rune(str[i])
 
-		// Check for start of comment
-		if !skip {
-
-			// Remove slash comment
-			if c == '/' && len(str) > i+1 && str[i+1] == '/' {
-				skip = true
-				continue
+		if skipBlock {
+			if c == '*' && i+1 < len(str) && str[i+1] == '/' {
+				skipBlock = false
+				i++
 			}
-
-			// Remove dash comment
-			if c == '-' && len(str) > i+1 && str[i+1] == '-' {
-				skip = true
-				continue
-			}
-		}
-
-		// Remove until end of line
-		if skip && c == '\n' {
-			skip = false
-		}
-
-		// Add character if not within comment
-		if !skip {
-			strNew += string(c)
-		}
-	}
-	return strNew
-}
-
-// removeSymbols removes semantically unnecessary characters, such as whitespaces, tabs and newlines, for comparison
-func removeSymbols(s string) string {
-	var result []rune
-	for _, r := range s {
-		if string(r) == "\n" || string(r) == "\r" || string(r) == "\f" || string(r) == "\t" || string(r) == " " || string(r) == "　" {
 			continue
 		}
-		result = append(result, r)
+
+		if skipLine {
+			if c == '\n' {
+				skipLine = false
+				strNew.WriteByte('\n')
+			}
+			continue
+		}
+
+		if quoteChar == 0 && (c == '\'' || c == '"' || c == '`') {
+			quoteChar = c
+			strNew.WriteByte(str[i])
+			continue
+		} else if quoteChar != 0 {
+			if c == quoteChar {
+				quoteChar = 0
+			}
+			strNew.WriteByte(str[i])
+			continue
+		}
+
+		if c == '/' && i+1 < len(str) && str[i+1] == '*' {
+			skipBlock = true
+			i++
+			continue
+		}
+
+		if c == '#' ||
+			(c == '/' && i+1 < len(str) && str[i+1] == '/') ||
+			(c == '-' && i+1 < len(str) && str[i+1] == '-') {
+			skipLine = true
+			continue
+		}
+
+		strNew.WriteByte(str[i])
 	}
-	return strings.ToLower(string(result))
+	return strNew.String()
 }

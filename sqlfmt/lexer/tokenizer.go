@@ -6,16 +6,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
 )
 
-// DisableFunctionKeywords - Postgres has a few functions without parenthesis. They look like normal keywords,
-// but they might conflict with table/column names. To address ambiguity, Postgres clients must therefore
-// wrap affected names with double quotes. Otherwise, a name might be understood as a function keyword. In
-// other dialects clients wouldn't care and quote these names. Disable keyword functions to avoid ambiguous
-// names to be capitalized like function names.
-// Affected names: LOCALTIME, LOCALTIMESTAMP, CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP, CURRENT_USER,
-// CURRENT_CATALOG, SESSION_USER, USER
+// DisableFunctionKeywords controls whether niladic SQL functions (e.g., CURRENT_DATE,
+// CURRENT_TIMESTAMP, USER) are tokenized as IDENT rather than capitalized as FUNCTIONKEYWORD
+// when unquoted.
 var DisableFunctionKeywords = false
 
 // Tokenize sql string and returns slice of Token. Ignores Token of white-space, new-line and tab, as
@@ -107,30 +102,7 @@ func (t *tokenizer) scan() (Token, error) {
 
 	case isPunctuation(ch):
 
-		// Punctuation characters are only comprised out of a single character, except for DOBLECOLON tokens.
-		// In case of a double colon, the next character needs to be read too.
-		if isColon(ch) {
-
-			// Read next character if there is one
-			nextCh, _, errNext := t.r.ReadRune()
-			if errNext != nil {
-				if errNext.Error() == "EOF" { // Single colon was at the end of the string, which is okay
-					return Token{Type: COLON, Value: buf.String()}, nil
-				} else {
-					return Token{}, errNext
-				}
-			}
-
-			// Return colon or double colon token, depending on situation. Unread last character if necessary
-			if isColon(nextCh) {
-				return Token{Type: DOUBLECOLON, Value: fmt.Sprintf("%s%s", buf.String(), string(nextCh))}, nil
-			} else {
-				_ = t.r.UnreadRune() // Revert last read, because it belonged to the next token
-				return Token{Type: COLON, Value: buf.String()}, nil
-			}
-		}
-
-		// Lookup other token type in punctuation map
+		// Lookup token type in punctuation map
 		if ttype, ok := punctuationMap[buf.String()]; ok {
 			return Token{Type: ttype, Value: buf.String()}, nil
 		}
@@ -162,44 +134,6 @@ func (t *tokenizer) scan() (Token, error) {
 		}
 
 		// Continue after select with reading other tokens otherwise
-		break
-
-	case ch == '$':
-
-		// Recognize dollar-quote tags without consuming parameter numbers such as $1
-		for {
-			next, _, errNext := t.r.ReadRune()
-			if errNext == io.EOF {
-				break
-			} else if errNext != nil {
-				return Token{}, errNext
-			}
-			if next == '$' {
-				buf.WriteRune(next)
-				delimiter := append([]byte(nil), buf.Bytes()...)
-
-				// Keep the complete body opaque, including quotes, comments and other dollar tags
-				for {
-					bodyRune, _, errBodyRune := t.r.ReadRune()
-					if errBodyRune == io.EOF {
-						return Token{}, fmt.Errorf("unexpected EOF expected closing dollar quote")
-					} else if errBodyRune != nil {
-						return Token{}, errBodyRune
-					}
-					buf.WriteRune(bodyRune)
-					if buf.Len() >= 2*len(delimiter) && bytes.HasSuffix(buf.Bytes(), delimiter) {
-						return Token{Type: STRING, Value: buf.String()}, nil
-					}
-				}
-			}
-
-			// A tag follows identifier rules, with digits allowed only after its first character
-			if next != '_' && !unicode.IsLetter(next) && !(buf.Len() > 1 && next >= '0' && next <= '9') {
-				_ = t.r.UnreadRune()
-				break
-			}
-			buf.WriteRune(next)
-		}
 
 	case isSingleQuote(ch):
 
@@ -232,17 +166,59 @@ func (t *tokenizer) scan() (Token, error) {
 
 		// Return string token
 		return Token{Type: STRING, Value: buf.String()}, nil
+
+	case ch == '#':
+		// MariaDB single-line '#' comment
+		for {
+			chNext, _, errNext := t.r.ReadRune()
+			if errNext != nil {
+				if errNext == io.EOF {
+					return Token{Type: COMMENT, Value: buf.String()}, nil
+				}
+				return Token{}, errNext
+			}
+			if isNewline(chNext) {
+				return Token{Type: COMMENT, Value: buf.String()}, nil
+			}
+			buf.WriteRune(chNext)
+		}
+
+	case ch == '`':
+		// MariaDB backtick-quoted identifier (supports escaped `` and dotted `db`.`table`)
+		for {
+			chNext, _, errNext := t.r.ReadRune()
+			if errNext != nil {
+				if errNext == io.EOF {
+					return Token{}, fmt.Errorf("unexpected EOF expected closing backtick")
+				}
+				return Token{}, errNext
+			}
+			buf.WriteRune(chNext)
+			if chNext == '`' {
+				if next, errPeek := t.r.Peek(1); errPeek == nil && next[0] == '`' {
+					_, _ = t.r.ReadByte()
+					buf.WriteByte('`')
+					continue
+				}
+				// If followed by a dot and another backtick, consume ".`" and keep reading
+				if next, errPeek := t.r.Peek(2); errPeek == nil && next[0] == '.' && next[1] == '`' {
+					_, _ = t.r.ReadByte()
+					_, _ = t.r.ReadByte()
+					buf.WriteString(".`")
+					continue
+				}
+				break
+			}
+		}
+		return Token{Type: IDENT, Value: buf.String()}, nil
 	}
 
 	// Read subsequent characters until value is complete
-	var comparator = ""
+	var comparator string
 	var comparatorErr error
 	for {
 
-		// Stop if next character starts comparator sequence. But only if previous check didn't return
-		// an invalid comparator sequence, otherwise an invalid comparator might turn into a valid one
-		// after reading further bytes. For example, ~~~ might be understood as ~~. An input like 'a~~~1'
-		// would be interpreted as 'a~ ~~1'.
+		// Stop if next character starts comparator sequence.
 		if comparatorErr == nil {
 			comparator, comparatorErr = peekComparator(t.r)
 			if comparator != "" {
@@ -261,7 +237,7 @@ func (t *tokenizer) scan() (Token, error) {
 		}
 
 		// Stop if next character doesn't belong to the value anymore. Unread last unnecessary character.
-		if isPunctuation(chNext) || isSingleQuote(chNext) || isWhitespace(chNext) || isNewline(chNext) || isTab(chNext) {
+		if isPunctuation(chNext) || isSingleQuote(chNext) || chNext == '`' || chNext == '#' || isWhitespace(chNext) || isNewline(chNext) || isTab(chNext) {
 			_ = t.r.UnreadRune()
 			break
 		}
@@ -292,10 +268,6 @@ func (t *tokenizer) scan() (Token, error) {
 	// Check if value is keyword. Subsequent parenthesis would not indicate a function but a sub query.
 	if ttype, ok := keywordMap[val]; ok { // Use val instead of key, because "." should not be splitted for keyword lookups!
 
-		// Ambiguous edge case. Table name might (such as "user") might collide with Postgres'
-		// parenthesis-less function "USER". To address ambiguity, Postgres clients must put "user" into
-		// double quotes. However, in other databases this ambiguity does not exist, so clients would never
-		// double quote in this situation. By default, these function keywords are enabled and handled as such.
 		if ttype == FUNCTIONKEYWORD && DisableFunctionKeywords {
 			return Token{Type: IDENT, Value: buf.String()}, nil
 		}
@@ -346,7 +318,7 @@ func (t *tokenizer) readComment(buf *bytes.Buffer, chPrev rune) (string, error) 
 		return "", nil
 	}
 
-	// Read subsequent characters until closing single quote
+	// Read subsequent characters until closing sequence
 	for {
 		chNext, _, errNext := t.r.ReadRune()
 		if errNext != nil {
@@ -385,15 +357,11 @@ func isNewline(ch rune) bool {
 }
 
 func isWhitespace(ch rune) bool {
-	return ch == ' ' || ch == '　'
+	return ch == ' '
 }
 
 func isTab(ch rune) bool {
 	return ch == '\t'
-}
-
-func isColon(ch rune) bool {
-	return ch == ':'
 }
 
 func isParenthesisStart(ch rune) bool {

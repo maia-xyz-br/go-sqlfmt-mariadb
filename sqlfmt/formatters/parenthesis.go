@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Parenthesis group formatter
@@ -135,56 +135,56 @@ func writeParenthesis(
 	if startSameLine && endSameLine { // Parenthesis starts and ends in the same line - one-liner case
 		switch {
 		case token.Type == lexer.STARTPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+			fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
 			return
 		case position == 1 && !containsTypeDefinitions:
-			buf.WriteString(fmt.Sprintf("%s", token.Value))
+			buf.WriteString(token.Value)
 			return
 		case token.Type == lexer.ENDPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s", token.Value))
+			buf.WriteString(token.Value)
 			return
 		}
 	} else if startSameLine && !endSameLine { // Parenthesis starts in the same line but ends in new line
 		switch {
 		case token.Type == lexer.STARTPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+			fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
 			return
 		case position == 1 && token.Type != lexer.COMMENT:
-			buf.WriteString(fmt.Sprintf("%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value))
+			fmt.Fprintf(buf, "%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value)
 			return
 		case token.Type == lexer.ENDPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+			fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 			return
 		}
 	} else if !startSameLine && !endSameLine { // Parenthesis starts and ends in new lines
 		switch {
 		case token.Type == lexer.STARTPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+			fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 			return
 		case position == 1 && token.Type != lexer.COMMENT:
-			buf.WriteString(fmt.Sprintf("%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value))
+			fmt.Fprintf(buf, "%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value)
 			return
 		case token.Type == lexer.ENDPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+			fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 			return
 		}
 	} else { // `if !startSameLine && endSameLine`
 		switch {
 		case token.Type == lexer.STARTPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value))
+			fmt.Fprintf(buf, "%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value)
 			return
 		case position == 1 && !containsTypeDefinitions:
-			buf.WriteString(fmt.Sprintf("%s", token.Value))
+			buf.WriteString(token.Value)
 			return
 		case token.Type == lexer.ENDPARENTHESIS:
-			buf.WriteString(fmt.Sprintf("%s", token.Value))
+			buf.WriteString(token.Value)
 			return
 		}
 	}
 
 	// Any token following a line comment must start on a new line
 	if previousToken.IsLineComment() {
-		buf.WriteString(fmt.Sprintf("%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value))
+		fmt.Fprintf(buf, "%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value)
 		return
 	}
 
@@ -193,14 +193,41 @@ func writeParenthesis(
 
 	// Write comma token values or subsequent one
 	case token.Type == lexer.COMMA: // Write comma token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+		buf.WriteString(token.Value)
 	case previousToken.Type == lexer.COMMA && containsTypeDefinitions:
-		buf.WriteString(fmt.Sprintf("%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value))
+		fmt.Fprintf(buf, "%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value)
 
 	// Write common token values
-	case strings.HasPrefix(token.Value, "::"):
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
 	default:
-		buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+		fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
+	}
+}
+
+func (formatter *Parenthesis) formatInlineRow(buf *bytes.Buffer) {
+	elements, err := processPunctuation(formatter.Elements, formatter.Whitespace)
+	if err != nil {
+		elements = formatter.Elements
+	}
+	var prev Token
+	for i, el := range elements {
+		if tok, ok := el.(Token); ok {
+			switch {
+			case i == 0 || tok.Type == lexer.ENDPARENTHESIS || tok.Type == lexer.COMMA || prev.Type == lexer.STARTPARENTHESIS:
+				buf.WriteString(tok.Value)
+			default:
+				buf.WriteString(formatter.Whitespace + tok.Value)
+			}
+			prev = tok
+		} else {
+			if prev.Type != lexer.STARTPARENTHESIS && prev.Type != 0 {
+				buf.WriteString(formatter.Whitespace)
+			}
+			// Suppress leading space on Function inside tuple
+			if fn, ok := el.(*Function); ok {
+				fn.NoLeadingSpace = true
+			}
+			_ = el.Format(buf, elements, i)
+			prev = Token{}
+		}
 	}
 }

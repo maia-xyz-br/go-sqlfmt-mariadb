@@ -1,11 +1,11 @@
 package parser
 
 import (
-	"github.com/noneymous/go-sqlfmt/sqlfmt/formatters"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 	"reflect"
 	"testing"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 func TestParse(t *testing.T) {

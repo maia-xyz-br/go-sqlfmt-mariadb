@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/formatters"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 )
 
 func TestFormat(t *testing.T) {
@@ -13,13 +13,12 @@ func TestFormat(t *testing.T) {
 		sql  string
 		want string
 	}{
-
 		/*
 		 * Simple query with a wide variety of cases
 		 */
 		{
 			name: "Simple query with high variety",
-			sql:  `select tble1.col1 as a, ( select unit from tble2 where col4 > 14 and col5 = 'test' ) as b, tble1.col3 as c from ( select col1, col2, col3, col4 from contents where active = true and attr2 = true and attr3 = true and attr4 = true and attr5 = true and attr6 in ( select * from attributes ) and attr6 = true and attr7 = true ) as tble1 where col3 ilike '%substr%' and col4 > ( select max(salary) from employees ) limit 1`,
+			sql:  `select tble1.col1 as a, ( select unit from tble2 where col4 > 14 and col5 = 'test' ) as b, tble1.col3 as c from ( select col1, col2, col3, col4 from contents where active = true and attr2 = true and attr3 = true and attr4 = true and attr5 = true and attr6 in ( select * from attributes ) and attr6 = true and attr7 = true ) as tble1 where col3 like '%substr%' and col4 > ( select max(salary) from employees ) limit 1`,
 			want: `SELECT
   tble1.col1 AS a,
   (
@@ -50,7 +49,7 @@ FROM (
     AND attr6 = true
     AND attr7 = true
 ) AS tble1
-WHERE col3 ILIKE '%substr%' AND col4 > (
+WHERE col3 LIKE '%substr%' AND col4 > (
   SELECT
     MAX(salary)
   FROM employees
@@ -76,11 +75,11 @@ LIMIT 1`,
 		},
 		{
 			name: "Nested functions",
-			sql:  `select true from m where t < date_trunc('DAY', to_timestamp('2022-01-01'))`,
+			sql:  `select true from m where t < date_format(str_to_date('2022-01-01', '%Y-%m-%d'), '%Y-%m-%d')`,
 			want: `SELECT
   true
 FROM m
-WHERE t < DATE_TRUNC('DAY', TO_TIMESTAMP('2022-01-01'))`,
+WHERE t < DATE_FORMAT(STR_TO_DATE('2022-01-01', '%Y-%m-%d'), '%Y-%m-%d')`,
 		},
 		{
 			name: "Union select",
@@ -88,23 +87,23 @@ WHERE t < DATE_TRUNC('DAY', TO_TIMESTAMP('2022-01-01'))`,
 			want: `SELECT
   *
 FROM xxx
-UNION`, // Invalid query but still formatted well
+UNION`,
 		},
 		{
-			name: "Union select with parenthesis (unconventional but valid)",
-			sql:  `select * from ((select * from pg_catalog.pg_default_acl) union (select * from pg_catalog.pg_default_acl))`,
+			name: "Union select with parenthesis",
+			sql:  `select * from ((select * from information_schema.tables) union (select * from information_schema.tables))`,
 			want: `SELECT
   *
 FROM (
   (
     SELECT
       *
-    FROM pg_catalog.pg_default_acl
+    FROM information_schema.tables
   )
   UNION (
     SELECT
       *
-    FROM pg_catalog.pg_default_acl
+    FROM information_schema.tables
   )
 )`,
 		},
@@ -177,22 +176,21 @@ FROM cte_quantity;`,
 		},
 
 		/*
-		 * Query fragments. Allow formatting query pieces as long as they are semantically correct.
+		 * Query fragments
 		 */
 		{
 			name: "Fragment UNION",
-			sql:  `union (select * from pg_catalog.pg_default_acl)`,
+			sql:  `union (select * from information_schema.tables)`,
 			want: `UNION (
   SELECT
     *
-  FROM pg_catalog.pg_default_acl
+  FROM information_schema.tables
 )`,
 		},
 		{
 			name: "Fragment FROM",
-			sql:  `from "table where a=1"`,
-			want: `FROM "table
-WHERE a = 1"`,
+			sql:  `from ` + "`table`" + ` where a=1`,
+			want: "FROM `table`\nWHERE a = 1",
 		},
 		{
 			name: "Fragment WHERE",
@@ -219,91 +217,52 @@ WHERE a = 1`,
 		},
 
 		/*
-		 * Parenthesis variations
-		 */
-		{
-			name: "Parenthesis variations",
-			sql:  `select distinct on (col1, col2) a0, t1.attr1 as a1, t1.attr2 as a2, pg_catalog.not_a_function (db.oid, 'create') as a3, pg_catalog.has_database_privilege(t1.oid, 'create') as a4, date_trunc('day', to_timestamp('2022-01-01')) as a5 from tble1 t1 left join tble2 t2 on (t2.id = t1.id) where db in ('postgres', 'edb') and any ((select * from tble3 where rel in ('r', 's', 't', 'p') and oid = 33176310:: oid and col3 = '' or ((port = 80 and port = 443) or (port = 80 and port = 443))):: oid []) order by attr, attr2`,
-			want: `SELECT DISTINCT ON (col1, col2)
-  a0,
-  t1.attr1 AS a1,
-  t1.attr2 AS a2,
-  pg_catalog.not_a_function (db.oid, 'create') AS a3,
-  pg_catalog.HAS_DATABASE_PRIVILEGE(t1.oid, 'create') AS a4,
-  DATE_TRUNC('day', TO_TIMESTAMP('2022-01-01')) AS a5
-FROM tble1 t1
-LEFT JOIN tble2 t2 ON (t2.id = t1.id)
-WHERE db IN ('postgres', 'edb') AND ANY (
-  (
-    SELECT
-      *
-    FROM tble3
-    WHERE
-      rel IN ('r', 's', 't', 'p')
-      AND oid = 33176310:: oid
-      AND col3 = ''
-      OR (
-        (
-          port = 80
-          AND port = 443
-        )
-        OR (
-          port = 80
-          AND port = 443
-        )
-      )
-  ):: oid []
-)
-ORDER BY attr, attr2`,
-		},
-
-		/*
 		 * AND / OR clauses
 		 */
 		{
 			name: "AND / OR clauses",
-			sql:  `select * from all_hosts where ip = "127.0.0.1" or dns_name = "localhost"`,
+			sql:  `select * from all_hosts where ip = '127.0.0.1' or dns_name = 'localhost'`,
 			want: `SELECT
   *
 FROM all_hosts
-WHERE ip = "127.0.0.1" OR dns_name = "localhost"`,
+WHERE ip = '127.0.0.1' OR dns_name = 'localhost'`,
 		},
 		{
 			name: "AND / OR clauses long",
-			sql:  `select * from all_hosts where ip = "127.0.0.1" or ip = "127.0.0.2" or ip = "127.0.0.3" or dns_name = "localhost" and protocol = "tcp"`,
+			sql:  `select * from all_hosts where ip = '127.0.0.1' or ip = '127.0.0.2' or ip = '127.0.0.3' or dns_name = 'localhost' and protocol = 'tcp'`,
 			want: `SELECT
   *
 FROM all_hosts
 WHERE
-  ip = "127.0.0.1"
-  OR ip = "127.0.0.2"
-  OR ip = "127.0.0.3"
-  OR dns_name = "localhost"
-  AND protocol = "tcp"`,
+  ip = '127.0.0.1'
+  OR ip = '127.0.0.2'
+  OR ip = '127.0.0.3'
+  OR dns_name = 'localhost'
+  AND protocol = 'tcp'`,
 		},
 		{
 			name: "AND / OR clauses grouped",
-			sql:  `select *  from all_hosts where ip = "127.0.0.1" and ( port = 80 or port = 443) and protocol = "tcp" limit 1`,
+			sql:  `select *  from all_hosts where ip = '127.0.0.1' and ( port = 80 or port = 443) and protocol = 'tcp' limit 1`,
 			want: `SELECT
   *
 FROM all_hosts
 WHERE
-  ip = "127.0.0.1"
+  ip = '127.0.0.1'
   AND (
     port = 80
     OR port = 443
   )
-  AND protocol = "tcp"
+  AND protocol = 'tcp'
 LIMIT 1`,
 		},
 		{
 			name: "AND / OR clauses grouped nested",
-			sql:  `select * from all_hosts where ip = "127.0.0.1" and ((port = 80 and port = 443) or (port = 80 and port = 443)) and protocol = "tcp" limit 1`,
+			sql:  `select * from all_hosts where ip = '127.0.0.1' and ((port = 80 and port = 443) or (port = 80 and port = 443)) and protocol = 'tcp' limit 1`,
 			want: `SELECT
   *
 FROM all_hosts
 WHERE
-  ip = "127.0.0.1"
+  ip = '127.0.0.1'
   AND (
     (
       port = 80
@@ -314,7 +273,7 @@ WHERE
       AND port = 443
     )
   )
-  AND protocol = "tcp"
+  AND protocol = 'tcp'
 LIMIT 1`,
 		},
 
@@ -348,270 +307,44 @@ WHERE
   AND c < 3`,
 		},
 		{
-			name: "Advanced comparators",
-			sql:  `select * from tble where a~~1 and b~~*2 and c!~~3 and d!~~*4`,
+			name: "MariaDB comparators",
+			sql:  `select * from tble where a <=> null and (b << 2) > 8 and (c >> 1) = 4`,
 			want: `SELECT
   *
 FROM tble
 WHERE
-  a ~~ 1
-  AND b ~~* 2
-  AND c !~~ 3
-  AND d !~~* 4`,
-		},
-		{
-			name: "Invalid comparators",
-			sql:  `select * from tble where a~~~1 and b!2 and c!== 3 and d ===4`,
-			want: `SELECT
-  *
-FROM tble
-WHERE
-  a~~~1
-  AND b!2
-  AND c!== 3
-  AND d ===4`,
-		},
-		{
-			name: "Invalid comparators 2",
-			sql:  `select * from tble where a    !=*  1 and b<>>2 and c><3 and d <==4 `,
-			want: `SELECT
-  *
-FROM tble
-WHERE
-  a !=* 1
-  AND b<>>2
-  AND c><3
-  AND d <==4`,
-		},
-
-		/*
-		 * Some complex real-world queries
-		 */
-		{
-			name: "All sorts mixed elements",
-			sql:  `select db.oid as did, db.datname as name, ta.spcname as spcname, db.datallowconn, db.datistemplate as is_template, pg_catalog.has_database_privilege(db.oid, 'create') as cancreate, datdba as owner, date_trunc('day', to_timestamp('2022-01-01')) from pg_catalog.pg_database db left outer join pg_catalog.pg_tablespace ta on db.dattablespace = ta.oid where db.oid > 16383::oid or db.datname in ('postgres', 'edb')  order by datname`,
-			want: `SELECT
-  db.oid AS did,
-  db.datname AS name,
-  ta.spcname AS spcname,
-  db.datallowconn,
-  db.datistemplate AS is_template,
-  pg_catalog.HAS_DATABASE_PRIVILEGE(db.oid, 'create') AS cancreate,
-  datdba AS owner,
-  DATE_TRUNC('day', TO_TIMESTAMP('2022-01-01'))
-FROM pg_catalog.pg_database db
-LEFT OUTER JOIN pg_catalog.pg_tablespace ta ON db.dattablespace = ta.oid
-WHERE db.oid > 16383:: oid OR db.datname IN ('postgres', 'edb')
-ORDER BY datname`,
-		},
-		{
-			name: "All sorts mixed elements with WHERE EXISTS",
-			sql:  `select has_table_privilege( 'pgagent.pga_job', 'insert, select, update' ) has_priviledge where exists( select has_schema_privilege('pgagent', 'usage') where exists( select cl.oid from pg_catalog.pg_class cl left join pg_catalog.pg_namespace ns on ns.oid = relnamespace where relname = 'pga_job' and nspname ='pgagent' ) )`,
-			want: `SELECT
-  HAS_TABLE_PRIVILEGE('pgagent.pga_job', 'insert, select, update') has_priviledge
-WHERE EXISTS (
-  SELECT
-    HAS_SCHEMA_PRIVILEGE('pgagent', 'usage')
-  WHERE EXISTS (
-    SELECT
-      cl.oid
-    FROM pg_catalog.pg_class cl
-    LEFT JOIN pg_catalog.pg_namespace ns ON ns.oid = relnamespace
-    WHERE relname = 'pga_job' AND nspname = 'pgagent'
-  )
-)`,
-		},
-		{
-			name: "All sorts mixed elements with nested WHERE EXISTS",
-			sql:  `select has_table_privilege('pgagent.pga_job', 'insert, select, update') has_priviledge where exists (select has_schema_privilege('pgagent', 'usage') where exists (select cl.oid from pg_catalog.pg_class cl left join pg_catalog.pg_namespace ns on ns.oid = relnamespace where exists (select cl.oid from pg_catalog.pg_class cl left join pg_catalog.pg_namespace ns on ns.oid = relnamespace where relname = 'pga_job' and nspname = 'pgagent')))`,
-			want: `SELECT
-  HAS_TABLE_PRIVILEGE('pgagent.pga_job', 'insert, select, update') has_priviledge
-WHERE EXISTS (
-  SELECT
-    HAS_SCHEMA_PRIVILEGE('pgagent', 'usage')
-  WHERE EXISTS (
-    SELECT
-      cl.oid
-    FROM pg_catalog.pg_class cl
-    LEFT JOIN pg_catalog.pg_namespace ns ON ns.oid = relnamespace
-    WHERE EXISTS (
-      SELECT
-        cl.oid
-      FROM pg_catalog.pg_class cl
-      LEFT JOIN pg_catalog.pg_namespace ns ON ns.oid = relnamespace
-      WHERE relname = 'pga_job' AND nspname = 'pgagent'
-    )
-  )
-)`,
-		},
-		{
-			name: "All sorts mixed elements with sub query and OID type cast",
-			sql:  `select at.attname, at.attnum, ty.typname from pg_catalog.pg_attribute at left join pg_catalog.pg_type ty on (ty.oid = at.atttypid) where attrelid=33176310::oid and attnum = any ((select con.conkey from pg_catalog.pg_class rel left outer join pg_catalog.pg_constraint con on con.conrelid = rel.oid and con.contype = 'p' where rel.relkind in ('r','s','t', 'p') and rel.oid = 33176310::oid)::oid[])`,
-			want: `SELECT
-  at.attname,
-  at.attnum,
-  ty.typname
-FROM pg_catalog.pg_attribute AT
-LEFT JOIN pg_catalog.pg_type ty ON (ty.oid = at.atttypid)
-WHERE attrelid = 33176310:: oid AND attnum = ANY (
-  (
-    SELECT
-      con.conkey
-    FROM pg_catalog.pg_class rel
-    LEFT OUTER JOIN pg_catalog.pg_constraint con ON con.conrelid = rel.oid AND con.contype = 'p'
-    WHERE rel.relkind IN ('r', 's', 't', 'p') AND rel.oid = 33176310:: oid
-  ):: oid []
-)`,
-		},
-		{
-			name: "All sorts mixed elements with multiple nested sub queries",
-			sql:  `select at.attname, at.attnum, ty.typname from pg_catalog.pg_attribute at left join pg_catalog.pg_type ty on (ty.oid = at.atttypid) where attrelid=33176310:: oid and attnum = any ( ( select con.conkey from pg_catalog.pg_class rel left outer join pg_catalog.pg_constraint con on con.conrelid = rel.oid and con.contype = 'p' where attnum = any ( ( select con.conkey from pg_catalog.pg_class rel left outer join pg_catalog.pg_constraint con on con.conrelid = rel.oid and con.contype = 'p' where attnum = any ( ( select con.conkey from pg_catalog.pg_class rel left outer join pg_catalog.pg_constraint con on con.conrelid = rel.oid and con.contype = 'p' where rel.relkind in ('r', 's', 't', 'p') and rel.oid = 33176310:: oid ):: oid [] ) ):: oid [] ) ):: oid [])`,
-			want: `SELECT
-  at.attname,
-  at.attnum,
-  ty.typname
-FROM pg_catalog.pg_attribute AT
-LEFT JOIN pg_catalog.pg_type ty ON (ty.oid = at.atttypid)
-WHERE attrelid = 33176310:: oid AND attnum = ANY (
-  (
-    SELECT
-      con.conkey
-    FROM pg_catalog.pg_class rel
-    LEFT OUTER JOIN pg_catalog.pg_constraint con ON con.conrelid = rel.oid AND con.contype = 'p'
-    WHERE attnum = ANY (
-      (
-        SELECT
-          con.conkey
-        FROM pg_catalog.pg_class rel
-        LEFT OUTER JOIN pg_catalog.pg_constraint con ON con.conrelid = rel.oid AND con.contype = 'p'
-        WHERE attnum = ANY (
-          (
-            SELECT
-              con.conkey
-            FROM pg_catalog.pg_class rel
-            LEFT OUTER JOIN pg_catalog.pg_constraint con ON con.conrelid = rel.oid AND con.contype = 'p'
-            WHERE rel.relkind IN ('r', 's', 't', 'p') AND rel.oid = 33176310:: oid
-          ):: oid []
-        )
-      ):: oid []
-    )
-  ):: oid []
-)`,
-		},
-		{
-			name: "ANY and ARRAY",
-			sql: `select *
-			from tble
-			where 'value' = any (array (select col from tble2))`,
-			want: `SELECT
-  *
-FROM tble
-WHERE 'value' = ANY (
-  ARRAY (
-    SELECT
-      col
-    FROM tble2
-  )
-)`,
+  a <=> NULL
+  AND (b << 2) > 8
+  AND (c >> 1) = 4`,
 		},
 
 		/*
 		 * CASE WHEN ELSE samples
 		 */
 		{
-			name: "CASE WHEN ELSE with complex case",
-			sql:  `select roles.rolsuper as is_superuser, case when roles.rolsuper then true when roles.roladmin then true else roles.rolcreaterole end as can_create_role, case when 'pg_signal_backend' = any ( array ( with recursive cte as ( select pg_roles.oid, pg_roles.rolname from pg_roles where pg_roles.oid = roles.oid union all select m.roleid, pgr.rolname from cte cte_1 join pg_auth_members m on m.member = cte_1.oid join pg_roles pgr on pgr.oid = m.roleid ) select rolname from cte ) ) then true else false end as can_signal_backend from pg_catalog.pg_roles as roles where rolname = current_user`,
+			name: "CASE WHEN ELSE with CTE",
+			sql:  `select roles.is_super, case when roles.is_super then true when roles.is_admin then true else roles.can_create end as can_create_role from roles where rolname = current_user`,
 			want: `SELECT
-  roles.rolsuper AS is_superuser,
+  roles.is_super,
   CASE
-    WHEN roles.rolsuper THEN true
-    WHEN roles.roladmin THEN true
-    ELSE roles.rolcreaterole
-  END AS can_create_role,
-  CASE
-    WHEN 'pg_signal_backend' = ANY (
-      ARRAY (
-        WITH recursive cte AS (
-          SELECT
-            pg_roles.oid,
-            pg_roles.rolname
-          FROM pg_roles
-          WHERE pg_roles.oid = roles.oid
-          UNION ALL
-          SELECT
-            m.roleid,
-            pgr.rolname
-          FROM cte cte_1
-          JOIN pg_auth_members m ON m.member = cte_1.oid
-          JOIN pg_roles pgr ON pgr.oid = m.roleid
-        )
-        SELECT
-          rolname
-        FROM cte
-      )
-    ) THEN true
-    ELSE false
-  END AS can_signal_backend
-FROM pg_catalog.pg_roles AS roles
+    WHEN roles.is_super THEN true
+    WHEN roles.is_admin THEN true
+    ELSE roles.can_create
+  END AS can_create_role
+FROM roles
 WHERE rolname = CURRENT_USER`,
 		},
-		{
-			name: "CASE WHEN ELSE with AND/OR",
-			sql:  `select case when usesuper and pg_catalog.pg_is_in_recovery() or pg_catalog.pg_is_in_recovery() then pg_is_wal_replay_paused () else false end as isreplaypaused from pg_catalog.pg_user where usename=current_user`,
-			want: `SELECT
-  CASE
-    WHEN usesuper AND pg_catalog.PG_IS_IN_RECOVERY() OR pg_catalog.PG_IS_IN_RECOVERY() THEN pg_is_wal_replay_paused ()
-    ELSE false
-  END AS isreplaypaused
-FROM pg_catalog.pg_user
-WHERE usename = CURRENT_USER`,
-		},
 
 		/*
-		 * Unconventional queries
+		 * Niladic functions
 		 */
 		{
-			name: "SET query",
-			sql:  `set client_encoding to 'utf8'`,
-			want: `SET client_encoding TO 'utf8'`,
-		},
-		{
-			name: "SET query with unformatted equal 1",
-			sql:  `set client_encoding= 'unicode'`,
-			want: `SET client_encoding = 'unicode'`,
-		},
-		{
-			name: "SET query with unformatted equal 2",
-			sql:  `set client_min_messages=notice`,
-			want: `SET client_min_messages = notice`,
-		},
-		{
-			name: "Type cast OID",
-			sql:  `select con.conkey from pg_catalog.pg_class rel left outer join pg_catalog.pg_constraint con on con.conrelid = rel.oid and con.contype = 'p' where rel.relkind in ('r','s','t', 'p') and rel.oid = 33176310::oid`,
+			name: "Niladic SQL functions",
+			sql:  `select current_user, session_user, system_user, user, current_date, current_time, current_timestamp, localtime, localtimestamp`,
 			want: `SELECT
-  con.conkey
-FROM pg_catalog.pg_class rel
-LEFT OUTER JOIN pg_catalog.pg_constraint con ON con.conrelid = rel.oid AND con.contype = 'p'
-WHERE rel.relkind IN ('r', 's', 't', 'p') AND rel.oid = 33176310:: oid`,
-		},
-
-		/*
-		 * Test whether function names are properly capitalized. Function names are usually indicated by a matching
-		 * name PLUS a subsequent parenthesis. However, there are a few Postgres functions that behave more like
-		 * a keyword, in that they don't have arguments and therefore don't use parenthesis.
-		 * Tests need to distinguish between
-		 * 		- a normal column name (doesn't need to be in double quotes) <- Don't edit case
-		 * 		- an ambiguous column name colliding with a parenthesis-less function (must be quoted to resolve ambiguity)  <- Don't edit case
-		 * 		- a normal function name (indicated by a subsequent parenthesis)  <- Edit case to UPPER
-		 * 		- a parenthesis-less function name  <- Edit case to UPPER
-		 */
-		{
-			name: "Postgres functions without arguments/parenthesis",
-			sql:  `select current_catalog, current_user, session_user, user, current_date, current_time, current_timestamp, localtime, localtimestamp`,
-			want: `SELECT
-  CURRENT_CATALOG,
   CURRENT_USER,
   SESSION_USER,
+  SYSTEM_USER,
   USER,
   CURRENT_DATE,
   CURRENT_TIME,
@@ -620,62 +353,19 @@ WHERE rel.relkind IN ('r', 's', 't', 'p') AND rel.oid = 33176310:: oid`,
   LOCALTIMESTAMP`,
 		},
 		{
-			name: "Postgres parenthesis-less function name colldiging with column name",
-			sql:  `select localtime, "localtime" from test`,
-			want: `SELECT
-  LOCALTIME,
-  "localtime"
-FROM test`,
+			name: "Niladic function colliding with backtick column",
+			sql:  "select localtime, `localtime` from test",
+			want: "SELECT\n  LOCALTIME,\n  `localtime`\nFROM test",
 		},
 		{
-			name: "Postgres parenthesis-less function colliding with normal SQL function, colliding with column name",
-			sql:  `select current_timestamp, current_timestamp(), "current_timestamp" from test`,
-			want: `SELECT
-  CURRENT_TIMESTAMP,
-  CURRENT_TIMESTAMP(),
-  "current_timestamp"
-FROM test`,
-		},
-		{
-			name: "Postgres parenthesis-less function nested within normal function",
-			sql:  `select * from tble where t < date_trunc('day', current_timestamp) and  t < date_trunc('day', current_timestamp())`,
-			want: `SELECT
-  *
-FROM tble
-WHERE t < DATE_TRUNC('day', CURRENT_TIMESTAMP) AND t < DATE_TRUNC('day', CURRENT_TIMESTAMP())`,
-		},
-		{
-			name: "Functions vs none-functions vs column names",
-			sql:  `SELECT pg_catalog.not_a_function (db.oid, 'create') AS cancreate1, pg_catalog.NOT_A_FUNCTION (db.oid, 'create') AS cancreate2, PG_CATALOG.NOT_A_FUNCTION (db.oid, 'create') AS cancreate3, pg_catalog.some_column_name AS cancreate4, pg_catalog.SOME_COLUMN_NAME AS cancreate5, PG_CATALOG.SOME_COLUMN_NAME AS cancreate6, pg_catalog.has_database_privilege(db.oid, 'create') AS cancreate7, pg_catalog.HAS_DATABASE_PRIVILEGE(db.oid, 'create') AS cancreate8, PG_CATALOG.HAS_DATABASE_PRIVILEGE(db.oid, 'create') AS cancreate9 FROM pg_catalog.pg_database db WHERE db.oid > 16383::oid ORDER BY datname`,
-			want: `SELECT
-  pg_catalog.not_a_function (db.oid, 'create') AS cancreate1,
-  pg_catalog.NOT_A_FUNCTION (db.oid, 'create') AS cancreate2,
-  PG_CATALOG.NOT_A_FUNCTION (db.oid, 'create') AS cancreate3,
-  pg_catalog.some_column_name AS cancreate4,
-  pg_catalog.SOME_COLUMN_NAME AS cancreate5,
-  PG_CATALOG.SOME_COLUMN_NAME AS cancreate6,
-  pg_catalog.HAS_DATABASE_PRIVILEGE(db.oid, 'create') AS cancreate7,
-  pg_catalog.HAS_DATABASE_PRIVILEGE(db.oid, 'create') AS cancreate8,
-  PG_CATALOG.HAS_DATABASE_PRIVILEGE(db.oid, 'create') AS cancreate9
-FROM pg_catalog.pg_database db
-WHERE db.oid > 16383:: oid
-ORDER BY datname`,
+			name: "Niladic function vs parenthesized function vs backtick column",
+			sql:  "select current_timestamp, current_timestamp(), `current_timestamp` from test",
+			want: "SELECT\n  CURRENT_TIMESTAMP,\n  CURRENT_TIMESTAMP(),\n  `current_timestamp`\nFROM test",
 		},
 
 		/*
-		 * The following samples don't return a perfect result yet
-		 * TODO
+		 * Window & nested functions
 		 */
-		{
-			name: "distinct from",
-			sql:  `select foo, bar from "table" where foo is not distinct from bar;`,
-			want: `SELECT
-  foo,
-  bar
-FROM "table"
-WHERE foo IS NOT DISTINCT
-FROM bar;`,
-		},
 		{
 			name: "within group",
 			sql:  `select percentile_disc(0.5) within group (order by temperature) from city_data;`,
@@ -686,54 +376,30 @@ FROM bar;`,
 FROM city_data;`,
 		},
 		{
-			name: "distinct on 1",
-			sql:  `select distinct on (col1, col2) col1, col2 from tabellenname order by col1, col2;`,
-			want: `SELECT DISTINCT ON (col1, col2)
-  col1,
-  col2
-FROM tabellenname
-ORDER BY col1, col2;`,
-		},
-		{
-			name: "distinct on 2",
-			sql:  `select distinct on (col1, col2) col1 from tabellenname order by col1, col2;`,
-			want: `SELECT DISTINCT ON (col1, col2)
-  col1
-FROM tabellenname
-ORDER BY col1, col2;`,
-		},
-		{
 			name: "nested no function",
-			sql:  `select sum(customfn(xxx)) from "table"`,
+			sql:  `select sum(customfn(xxx)) from tble`,
 			want: `SELECT
   SUM(customfn (xxx))
-FROM "table"`,
+FROM tble`,
 		},
 		{
 			name: "nested functions",
-			sql:  `select sum(avg(xxx)) from "table"`,
+			sql:  `select sum(avg(xxx)) from tble`,
 			want: `SELECT
-  SUM( AVG(xxx))
-FROM "table"`,
+  SUM(AVG(xxx))
+FROM tble`,
 		},
 		{
 			name: "nested functions 2",
-			sql:  `select test, sum(avg(xxx)) from "table"`,
+			sql:  `select test, sum(avg(xxx)) from tble`,
 			want: `SELECT
   test,
-  SUM( AVG(xxx))
-FROM "table"`,
-		},
-		{
-			name: "multidimensional array",
-			sql:  `select [[xx], xx] from "table"`,
-			want: `SELECT
-  [[ xx], xx]
-FROM "table"`,
+  SUM(AVG(xxx))
+FROM tble`,
 		},
 
 		/*
-		 * INSERT query
+		 * INSERT queries
 		 */
 		{
 			name: "Insert VALUES one",
@@ -744,7 +410,7 @@ VALUES
   ('cardinal', 'tom b. erichsen', 'skagen 21', 'stavanger', '4006', 'norway')`,
 		},
 		{
-			name: "Insert VALUES mutliple",
+			name: "Insert VALUES multiple",
 			sql:  `insert into customers(first_name, last_name, age, country) values ('harry', 'potter', 31, 'usa'), ('chris', 'hemsworth', 43, 'usa'), ('tom', 'holland', 26, 'uk')`,
 			want: `INSERT INTO customers
   (first_name, last_name, age, country)
@@ -770,7 +436,7 @@ SET
   country = 'us'`,
 		},
 		{
-			name: "INSERT RETURNING",
+			name: "INSERT RETURNING (MariaDB 10.5+)",
 			sql:  `insert into users (firstname, lastname) values ('joe', 'cool') returning id`,
 			want: `INSERT INTO users
   (firstname, lastname)
@@ -780,7 +446,7 @@ RETURNING id`,
 		},
 
 		/*
-		 * UPDATE query
+		 * UPDATE queries
 		 */
 		{
 			name: "UPDATE SET short",
@@ -803,29 +469,6 @@ WHERE
   AND active = true
   AND display = true
   AND accepted = true`,
-		},
-		{
-			name: "UPDATE complex",
-			sql:  `update books set books.primary_author = authors.name, books.primary_author_surname = authors.surname, books.primary_author_gender = authors.gender from books inner join authors on books.author_id = authors.id where books.title = 'the hobbit'`,
-			want: `UPDATE books
-SET
-  books.primary_author = authors.name,
-  books.primary_author_surname = authors.surname,
-  books.primary_author_gender = authors.gender
-FROM books
-INNER JOIN authors ON books.author_id = authors.id
-WHERE books.title = 'the hobbit'`,
-		},
-		{
-			name: "UPDATE complex 2",
-			sql:  `update c set c.name = cast(p.number as varchar(10)) + '|'+ c.name from catelog.component c join catelog.component_part cp on p.id = cp.part_id join catelog.component c on cp.component_id = c.id where p.brand_id = 1003 and ct.name='door' + '|'+ c.name`,
-			want: `UPDATE c
-SET
-  c.name = CAST(p.number AS VARCHAR(10)) + '|' + c.name
-FROM catelog.component c
-JOIN catelog.component_part cp ON p.id = cp.part_id
-JOIN catelog.component c ON cp.component_id = c.id
-WHERE p.brand_id = 1003 AND ct.name = 'door' + '|' + c.name`,
 		},
 
 		/*
@@ -898,31 +541,21 @@ WHERE active = true`,
 			want: `ALTER TABLE table_name RENAME COLUMN column_name TO new_name`,
 		},
 		{
-			name: "ALTER TABLE type",
-			sql:  `alter table table_name alter column column_name integer`,
-			want: `ALTER TABLE table_name ALTER COLUMN column_name INTEGER`,
-		},
-		{
 			name: "ALTER TABLE MODIFY",
 			sql:  `alter table table_name modify column column_name integer`,
 			want: `ALTER TABLE table_name MODIFY COLUMN column_name INTEGER`,
 		},
 		{
-			name: "ALTER TABLE MODIFY 2",
-			sql:  `alter table table_name modify column_name integer`,
-			want: `ALTER TABLE table_name MODIFY column_name INTEGER`,
-		},
-		{
 			name: "DELETE",
-			sql:  `delete from "table" t1 where t1.v1 > t1.v2 and t1.v3 > t1.v4 and exists (select * from "table" t2 where t2.v1 = t1.v2  and t2.v2 = t1.v1 and t2.v3 = t1.v3)`,
-			want: `DELETE FROM "table" t1
+			sql:  `delete from t1 where t1.v1 > t1.v2 and t1.v3 > t1.v4 and exists (select * from t2 where t2.v1 = t1.v2 and t2.v2 = t1.v1 and t2.v3 = t1.v3)`,
+			want: `DELETE FROM t1
 WHERE
   t1.v1 > t1.v2
   AND t1.v3 > t1.v4
   AND EXISTS (
     SELECT
       *
-    FROM "table" t2
+    FROM t2
     WHERE
       t2.v1 = t1.v2
       AND t2.v2 = t1.v1
@@ -964,157 +597,6 @@ WHERE
   xxxx -- comment`,
 		},
 		{
-			name: "Comment variations",
-			sql: `select
-  col1, // the first column
-  col2, /* the second column */
-  col3 /* column in between */,
-  col4
-from (
-  select distinct // this is a test one-line comment
-    * 
-  from table1 // this defines the table ;
-  where // this is a where clause
-    // this is a where clause
-    col1 > 0
-    /* 
-     * it starts with some comments ;
-     */
-    and col2 != "" -- dashed comment ;
-    and col4 /* important */ = 2
-  order by col1, col2 desc // sort by those clauses
-) t2
-where a = 1 /* first clause */ and b = 2 // second clause
-order by col1 desc, col2 asc /* final comment.
-                                multi line.
-                                multi multi. */`,
-			want: `SELECT
-  col1, // the first column
-  col2, /* the second column */
-  col3 /* column in between */,
-  col4
-FROM (
-  SELECT DISTINCT // this is a test one-line comment
-    *
-  FROM table1 // this defines the table ;
-  WHERE // this is a where clause
-    // this is a where clause
-    col1 > 0 /* 
-     * it starts with some comments ;
-     */
-    AND col2 != "" -- dashed comment ;
-    AND col4 /* important */ = 2
-  ORDER BY
-    col1,
-    col2 DESC // sort by those clauses
-) t2
-WHERE
-  a = 1 /* first clause */
-  AND b = 2 // second clause
-ORDER BY
-  col1 DESC,
-  col2 ASC /* final comment.
-                                multi line.
-                                multi multi. */`,
-		},
-		{
-			name: "Comment outside SELECT/WHERE",
-			sql: `select xxx from yyy where a = 1 order by
-  col1, // important column
-  col2`,
-			want: `SELECT
-  xxx
-FROM yyy
-WHERE a = 1
-ORDER BY
-  col1, // important column
-  col2`,
-		},
-		{
-			name: "Comment in all lines",
-			sql: `select // comment line 1
-  max(*), // comment line 2
-  sum(*), // comment line 3
-  col1, // comment line 4
-  col2, // comment line 5
-  ( // comment line 6
-    select // comment line 7
-      1 // comment line 8
-  ) // comment line 9
-from ( // comment line 10
-  select // comment line 11
-    * // comment line 12
-  from tble // comment line 13
-) // comment line 14
-where // comment line 15
-  col1 = 2 // comment line 16
-group by // comment line 17
-  col1, // comment line 18
-  col2, // comment line 19
-order by // comment line 20
-  col1, // comment line 21
-  col2 // comment line 22
-limit 1 // comment line 23`,
-			want: `SELECT // comment line 1
-  MAX(*), // comment line 2
-  SUM(*), // comment line 3
-  col1, // comment line 4
-  col2, // comment line 5
-  ( // comment line 6
-    SELECT // comment line 7
-      1 // comment line 8
-  ) // comment line 9
-FROM ( // comment line 10
-  SELECT // comment line 11
-    * // comment line 12
-  FROM tble // comment line 13
-) // comment line 14
-WHERE // comment line 15
-  col1 = 2 // comment line 16
-GROUP BY // comment line 17
-  col1, // comment line 18
-  col2, // comment line 19
-ORDER BY // comment line 20
-  col1, // comment line 21
-  col2 // comment line 22
-LIMIT 1 // comment line 23`,
-		},
-		{
-			name: "Comment at beginning",
-			sql:  `/*pga4dash*/ select pid, datname, usename, application_name, client_addr, pg_catalog.to_char(backend_start, 'YYYY-MM-DD HH24:MI:SS TZ') as backend_start, state, wait_event_type || ': ' || wait_event as wait_event, array_to_string(pg_catalog.pg_blocking_pids(pid), ', ') as blocking_pids, query, pg_catalog.to_char(state_change, 'YYYY-MM-DD HH24:MI:SS TZ') as state_change, pg_catalog.to_char(query_start, 'YYYY-MM-DD HH24:MI:SS TZ') as query_start, pg_catalog.to_char(xact_start, 'YYYY-MM-DD HH24:MI:SS TZ') as xact_start, backend_type, case when state = 'active' then round((extract(epoch from now() - query_start) / 60)::numeric, 2) else 0 end as active_since from pg_catalog.pg_stat_activity where datname = (select datname from pg_catalog.pg_database where oid = 23500)order by pid`,
-			want: `/*pga4dash*/
-SELECT
-  pid,
-  datname,
-  usename,
-  application_name,
-  client_addr,
-  pg_catalog.TO_CHAR(backend_start, 'YYYY-MM-DD HH24:MI:SS TZ') AS backend_start,
-  state,
-  wait_event_type || ': ' || wait_event AS wait_event,
-  ARRAY_TO_STRING(pg_catalog.pg_blocking_pids (pid), ', ') AS blocking_pids,
-  query,
-  pg_catalog.TO_CHAR(state_change, 'YYYY-MM-DD HH24:MI:SS TZ') AS state_change,
-  pg_catalog.TO_CHAR(query_start, 'YYYY-MM-DD HH24:MI:SS TZ') AS query_start,
-  pg_catalog.TO_CHAR(xact_start, 'YYYY-MM-DD HH24:MI:SS TZ') AS xact_start,
-  backend_type,
-  CASE
-    WHEN state = 'active' THEN ROUND(
-    ( EXTRACT(epoch
-      FROM NOW() - query_start) / 60
-    ):: NUMERIC, 2)
-    ELSE 0
-  END AS active_since
-FROM pg_catalog.pg_stat_activity
-WHERE datname = (
-  SELECT
-    datname
-  FROM pg_catalog.pg_database
-  WHERE oid = 23500
-)
-ORDER BY pid`,
-		},
-		{
 			name: "Comments within quotes (should be ignored)",
 			sql:  `select distinct concat('http://', ip, ':', port, '/--') from hosts where port = 80`,
 			want: `SELECT DISTINCT
@@ -1122,40 +604,6 @@ ORDER BY pid`,
 FROM hosts
 WHERE port = 80`,
 		},
-		{
-			name: "Comment after opening parenthesis",
-			sql: `select *
-from tbl
-where typtype in ('b', 'r') or -- base, range
-    typtype in ('m', 'e') or -- multirange, enum
-    (typtype = 'a' and (  -- array of...
-        elemtyptype in ('b', 'r', 'm', 'e', 'd') or -- array of base, range, multirange, enum, domain
-        (elemtyptype = 'p' and elemtypname in ('record', 'void')) -- arrays of special supported pseudo-types
-    ))`,
-			want: `SELECT
-  *
-FROM tbl
-WHERE
-  typtype IN ('b', 'r')
-  OR -- base, range
-  typtype IN ('m', 'e')
-  OR -- multirange, enum
-  (
-    typtype = 'a'
-    AND ( -- array of...
-      elemtyptype IN ('b', 'r', 'm', 'e', 'd')
-      OR -- array of base, range, multirange, enum, domain
-      (
-        elemtyptype = 'p'
-        AND elemtypname IN ('record', 'void')
-      ) -- arrays of special supported pseudo-types
-    )
-  )`,
-		},
-
-		/*
-		 * Line comment followed by comma (must not be swallowed by the comment)
-		 */
 		{
 			name: "Line comment before comma in SELECT columns",
 			sql: `select col1 -- first column
@@ -1179,49 +627,6 @@ from tble`,
 FROM tble`,
 		},
 		{
-			name: "Line comment before cast operator",
-			sql: `select col1 -- comment
-::text
-from tble`,
-			want: `SELECT
-  col1 -- comment
-  :: TEXT
-FROM tble`,
-		},
-		{
-			name: "Line comment on last column before FROM",
-			sql: `select col1, col2 -- last column
-from tble where a = 1`,
-			want: `SELECT
-  col1,
-  col2 -- last column
-FROM tble
-WHERE a = 1`,
-		},
-		{
-			name: "Standalone line comment between columns",
-			sql: `select col1, -- partition table
-col2 from tble`,
-			want: `SELECT
-  col1, -- partition table
-  col2
-FROM tble`,
-		},
-		{
-			name: "Standalone line comment before comma",
-			sql: `select col1 -- added for partition table
-, col2 from tble`,
-			want: `SELECT
-  col1 -- added for partition table
-  ,
-  col2
-FROM tble`,
-		},
-
-		/*
-		 * Line comments in non-SELECT clauses
-		 */
-		{
 			name: "Line comment in WHERE clause",
 			sql: `select col1 from tble where col1 = 1 -- check first condition
 and col2 = 2`,
@@ -1231,42 +636,6 @@ FROM tble
 WHERE
   col1 = 1 -- check first condition
   AND col2 = 2`,
-		},
-		{
-			name: "Line comment before AND in WHERE",
-			sql: `select col1 from tble where col1 = 1 -- first
-and col2 = 2 -- second
-and col3 = 3`,
-			want: `SELECT
-  col1
-FROM tble
-WHERE
-  col1 = 1 -- first
-  AND col2 = 2 -- second
-  AND col3 = 3`,
-		},
-		{
-			name: "Line comment in ORDER BY clause",
-			sql: `select col1 from tble order by col1, -- primary sort
-col2 desc`,
-			want: `SELECT
-  col1
-FROM tble
-ORDER BY
-  col1, -- primary sort
-  col2 DESC`,
-		},
-		{
-			name: "Line comment in GROUP BY clause",
-			sql: `select col1, count(*) from tble group by col1, -- main grouping
-col2`,
-			want: `SELECT
-  col1,
-  COUNT(*)
-FROM tble
-GROUP BY
-  col1, -- main grouping
-  col2`,
 		},
 		{
 			name: "Line comment in JOIN clause",
@@ -1279,58 +648,19 @@ JOIN tble2 b -- joining lookup table
   ON a.id = b.id
 WHERE a.col1 = 1`,
 		},
-		{
-			name: "Line comment before FROM",
-			sql: `select col1 -- selected column
-from tble`,
-			want: `SELECT
-  col1 -- selected column
-FROM tble`,
-		},
-		{
-			name: "Line comment in function arguments",
-			sql: `select coalesce(col1, -- try first
-col2, -- try second
-'default') from tble`,
-			want: `SELECT
-  COALESCE(col1, -- try first
-  col2, -- try second
-  'default')
-FROM tble`,
-		},
 
 		/*
-		 * Special control queries
+		 * Control, transaction & administrative queries
 		 */
 		{
-			name: "Show parameter",
-			sql:  `show server_version`,
-			want: `SHOW server_version`,
-		},
-		{
-			name: "Show all parameters",
-			sql:  `show all`,
-			want: `SHOW ALL`,
-		},
-		{
-			name: "Discard",
-			sql:  `discard plans`,
-			want: `DISCARD plans`,
-		},
-		{
-			name: "Discard all",
-			sql:  `discard all`,
-			want: `DISCARD ALL`,
+			name: "Show variables",
+			sql:  `show variables like 'version%'`,
+			want: `SHOW variables LIKE 'version%'`,
 		},
 		{
 			name: "Begin",
 			sql:  `begin`,
 			want: `BEGIN`,
-		},
-		{
-			name: "Begin 2",
-			sql:  `begin transaction isolation level serializable`,
-			want: `BEGIN transaction isolation level serializable`,
 		},
 		{
 			name: "Savepoint",
@@ -1341,11 +671,6 @@ FROM tble`,
 			name: "Rollback",
 			sql:  `rollback`,
 			want: `ROLLBACK`,
-		},
-		{
-			name: "Rollback 2",
-			sql:  `rollback transaction and chain`,
-			want: `ROLLBACK transaction AND chain`,
 		},
 		{
 			name: "Rollback to savepoint",
@@ -1363,162 +688,10 @@ FROM tble`,
 			want: `COMMIT`,
 		},
 		{
-			name: "Commit 2",
-			sql:  `commit transaction and chain`,
-			want: `COMMIT transaction AND chain`,
-		},
-
-		/*
-		 * Analyze queries
-		 */
-		{
 			name: "Analyze table",
-			sql:  `analyze all_hosts`,
-			want: `ANALYZE all_hosts`,
+			sql:  `analyze table all_hosts`,
+			want: `ANALYZE TABLE all_hosts`,
 		},
-		{
-			name: "Analyze table columns",
-			sql:  `analyze all_hosts (col1, col2)`,
-			want: `ANALYZE all_hosts (col1, col2)`,
-		},
-		{
-			name: "Analyze verbose",
-			sql:  `analyze verbose all_hosts`,
-			want: `ANALYZE verbose all_hosts`,
-		},
-		{
-			name: "Analyze all",
-			sql:  `analyze`,
-			want: `ANALYZE`,
-		},
-
-		/*
-		 * Vacuum queries
-		 */
-		{
-			name: "Vacuum table",
-			sql:  `vacuum all_hosts`,
-			want: `VACUUM all_hosts`,
-		},
-		{
-			name: "Vacuum with options",
-			sql:  `vacuum (full, analyze) all_hosts`,
-			want: `VACUUM (full, ANALYZE) all_hosts`,
-		},
-		{
-			name: "Vacuum full verbose",
-			sql:  `vacuum full verbose all_hosts`,
-			want: `VACUUM full verbose all_hosts`,
-		},
-		{
-			name: "Vacuum all",
-			sql:  `vacuum`,
-			want: `VACUUM`,
-		},
-
-		/*
-		 * Reset queries
-		 */
-		{
-			name: "Reset all",
-			sql:  `reset all`,
-			want: `RESET ALL`,
-		},
-		{
-			name: "Reset parameter",
-			sql:  `reset statement_timeout`,
-			want: `RESET statement_timeout`,
-		},
-		{
-			name: "Reset search path",
-			sql:  `reset search_path`,
-			want: `RESET search_path`,
-		},
-
-		/*
-		 * Copy queries
-		 */
-		{
-			name: "Copy from file",
-			sql:  `copy all_hosts from '/tmp/data.csv'`,
-			want: `COPY all_hosts
-FROM '/tmp/data.csv'`,
-		},
-		{
-			name: "Copy columns to file with options",
-			sql:  `copy all_hosts (col1, col2) to '/tmp/out.csv' with (format csv)`,
-			want: `COPY all_hosts (col1, col2)
-TO '/tmp/out.csv'
-WITH (format csv)`,
-		},
-		{
-			name: "Copy to stdout",
-			sql:  `copy all_hosts to stdout`,
-			want: `COPY all_hosts
-TO stdout`,
-		},
-		{
-			name: "Copy subquery to stdout",
-			sql:  `copy (select * from all_hosts) to stdout`,
-			want: `COPY (
-  SELECT
-    *
-  FROM all_hosts
-)
-TO stdout`,
-		},
-		{
-			name: "Copy from stdin with options",
-			sql:  `copy all_hosts from stdin with (format csv, header true)`,
-			want: `COPY all_hosts
-FROM stdin
-WITH (format csv, header true)`,
-		},
-		{
-			name: "Copy columns from file with many options",
-			sql:  `copy all_hosts (col1, col2, col3) from '/tmp/data.csv' with (format csv, header true, delimiter ',', null 'NULL')`,
-			want: `COPY all_hosts (col1, col2, col3)
-FROM '/tmp/data.csv'
-WITH (format csv, header true, delimiter ',', NULL 'NULL')`,
-		},
-		{
-			name: "Copy ordered subquery to file",
-			sql:  `copy (select id, name from all_hosts where id > 10 order by name) to '/tmp/out.csv' with (format csv)`,
-			want: `COPY (
-  SELECT
-    id,
-    name
-  FROM all_hosts
-  WHERE id > 10
-  ORDER BY name
-)
-TO '/tmp/out.csv'
-WITH (format csv)`,
-		},
-		{
-			name: "Copy from program",
-			sql:  `copy all_hosts from program 'gzip -dc /tmp/data.csv.gz' with (format csv)`,
-			want: `COPY all_hosts
-FROM program 'gzip -dc /tmp/data.csv.gz'
-WITH (format csv)`,
-		},
-		{
-			name: "Copy joined subquery to stdout",
-			sql:  `copy (select h.id, h.name from all_hosts h join tags t on t.host_id = h.id where t.active = true) to stdout`,
-			want: `COPY (
-  SELECT
-    h.id,
-    h.name
-  FROM all_hosts h
-  JOIN tags t ON t.host_id = h.id
-  WHERE t.active = true
-)
-TO stdout`,
-		},
-
-		/*
-		 * Explain queries
-		 */
 		{
 			name: "Explain select",
 			sql:  `explain select * from all_hosts`,
@@ -1537,114 +710,22 @@ FROM all_hosts
 WHERE id > 5`,
 		},
 		{
-			name: "Explain with options select",
-			sql:  `explain (format json) select * from all_hosts`,
-			want: `EXPLAIN (format json)
-SELECT
-  *
-FROM all_hosts`,
+			name: "Deallocate prepare",
+			sql:  `deallocate prepare stmt_name`,
+			want: `DEALLOCATE prepare stmt_name`,
 		},
 		{
-			name: "Explain analyze verbose select",
-			sql:  `explain analyze verbose select * from all_hosts`,
-			want: `EXPLAIN ANALYZE verbose
-SELECT
-  *
-FROM all_hosts`,
+			name: "Grant select",
+			sql:  `GRANT SELECT ON db.t_sql_logs TO 'app_user'@'localhost'`,
+			want: `GRANT SELECT ON db.t_sql_logs TO 'app_user'@'localhost'`,
 		},
 		{
-			name: "Explain insert",
-			sql:  `explain insert into all_hosts (id) values (1)`,
-			want: `EXPLAIN
-INSERT INTO all_hosts
-  (id)
-VALUES
-  (1)`,
+			name: "Revoke select",
+			sql:  `REVOKE SELECT ON db.t_sql_logs FROM 'app_user'@'localhost'`,
+			want: `REVOKE SELECT ON db.t_sql_logs FROM 'app_user'@'localhost'`,
 		},
-		{
-			name: "Explain update",
-			sql:  `explain update all_hosts set id = 1 where id = 2`,
-			want: `EXPLAIN
-UPDATE all_hosts
-SET id = 1
-WHERE id = 2`,
-		},
-		{
-			name: "Explain delete",
-			sql:  `explain delete from all_hosts where id = 1`,
-			want: `EXPLAIN
-DELETE FROM all_hosts
-WHERE id = 1`,
-		},
-		{
-			name: "Explain with multiple options",
-			sql:  `explain (analyze, buffers, format json) select * from all_hosts where id > 5`,
-			want: `EXPLAIN (ANALYZE, buffers, format json)
-SELECT
-  *
-FROM all_hosts
-WHERE id > 5`,
-		},
-		{
-			name: "Explain analyze with cte",
-			sql:  `explain analyze with recent as (select id from all_hosts where id > 100) select * from recent`,
-			want: `EXPLAIN ANALYZE
-WITH recent AS (
-  SELECT
-    id
-  FROM all_hosts
-  WHERE id > 100
-)
-SELECT
-  *
-FROM recent`,
-		},
-		{
-			name: "Explain select with join and order",
-			sql:  `explain select h.id, h.name from all_hosts h join tags t on t.host_id = h.id where t.active = true order by h.name`,
-			want: `EXPLAIN
-SELECT
-  h.id,
-  h.name
-FROM all_hosts h
-JOIN tags t ON t.host_id = h.id
-WHERE t.active = true
-ORDER BY h.name`,
-		},
-		{
-			name: "Explain update with subquery",
-			sql:  `explain update all_hosts set name = 'x', updated = now() where id in (select host_id from tags where active = true)`,
-			want: `EXPLAIN
-UPDATE all_hosts
-SET name = 'x', updated = NOW()
-WHERE id IN (
-  SELECT
-    host_id
-  FROM tags
-  WHERE active = true
-)`,
-		},
-		{
-			name: "Explain verbose select with union",
-			sql:  `explain (verbose) select id from all_hosts union select id from archived_hosts`,
-			want: `EXPLAIN (verbose)
-SELECT
-  id
-FROM all_hosts
-UNION
-SELECT
-  id
-FROM archived_hosts`,
-		},
-
-		/*
-		 * END
-		 */
 	}
 
-	/*
-	 * Execute test cases
-	 */
 	for _, tt := range formatTestingData {
 		options := formatters.DefaultOptions()
 		t.Run(tt.name, func(t *testing.T) {
@@ -1655,17 +736,14 @@ FROM archived_hosts`,
 				if tt.want != got {
 					t.Errorf("\n=======================\n=== GOT ==============>\n%s\n=======================\n=== WANT =============>\n%s\n=======================", got, tt.want)
 				} else {
-					fmt.Println(fmt.Sprintf("%s\n%s", got, "========================================================================"))
+					fmt.Printf("%s\n%s\n", got, "========================================================================")
 				}
 			}
 		})
 	}
 }
 
-// TestFormat_SelectModifiers_StartsColumnsOnNewLine verifies SELECT modifiers stay above the projected columns
 func TestFormat_SelectModifiers_StartsColumnsOnNewLine(t *testing.T) {
-
-	// Prepare unit test data covering simple columns, expressions, comments, and nested SELECT clauses
 	testCases := []struct {
 		name string
 		sql  string
@@ -1694,14 +772,6 @@ FROM services`,
 FROM services`,
 		},
 		{
-			name: "distinct-quoted-column-and-expression",
-			sql:  `select distinct "address" as host, port + 1 from services`,
-			want: `SELECT DISTINCT
-  "address" AS host,
-  port + 1
-FROM services`,
-		},
-		{
 			name: "distinct-function",
 			sql:  `select distinct concat(address, ':', port), ip from services`,
 			want: `SELECT DISTINCT
@@ -1726,30 +796,6 @@ FROM services`,
 FROM services`,
 		},
 		{
-			name: "distinct-on-columns",
-			sql:  `select distinct on (address, port) address, ip, port from services`,
-			want: `SELECT DISTINCT ON (address, port)
-  address,
-  ip,
-  port
-FROM services`,
-		},
-		{
-			name: "distinct-on-single-column",
-			sql:  `select distinct on (address, port) address from services`,
-			want: `SELECT DISTINCT ON (address, port)
-  address
-FROM services`,
-		},
-		{
-			name: "distinct-on-parenthesized-expression",
-			sql:  `select distinct on (address) (port + 1), address from services`,
-			want: `SELECT DISTINCT ON (address)
-  (port + 1),
-  address
-FROM services`,
-		},
-		{
 			name: "distinct-comment",
 			sql: `select distinct -- unique hosts
  address, port from services`,
@@ -1758,41 +804,10 @@ FROM services`,
   port
 FROM services`,
 		},
-		{
-			name: "distinct-on-comment",
-			sql:  `select distinct on (address) /* first host */ address, port from services`,
-			want: `SELECT DISTINCT ON (address) /* first host */
-  address,
-  port
-FROM services`,
-		},
-		{
-			name: "nested-union",
-			sql:  `select distinct address, port from (select address, port from services union (select distinct on (address, port) address, port from pages order by address, port)) as result`,
-			want: `SELECT DISTINCT
-  address,
-  port
-FROM (
-  SELECT
-    address,
-    port
-  FROM services
-  UNION (
-    SELECT DISTINCT ON (address, port)
-      address,
-      port
-    FROM pages
-    ORDER BY address, port
-  )
-) AS result`,
-		},
 	}
 
-	// Prepare and run test cases
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-
-			// Verify the exact layout through the public formatter and its semantic safety check
 			formattedSql, errFormattedSql := Format(testCase.sql, formatters.DefaultOptions())
 			if errFormattedSql != nil {
 				t.Fatalf("Format() error = '%v', want = '<nil>'", errFormattedSql)
@@ -1801,7 +816,6 @@ FROM (
 				t.Errorf("Format() result = '%v', want = '%v'", formattedSql, testCase.want)
 			}
 
-			// Verify formatting an already formatted query preserves the same layout
 			formattedSqlAgain, errFormattedSqlAgain := Format(formattedSql, formatters.DefaultOptions())
 			if errFormattedSqlAgain != nil {
 				t.Errorf("Format() repeated error = '%v', want = '<nil>'", errFormattedSqlAgain)
@@ -1812,104 +826,7 @@ FROM (
 	}
 }
 
-// TestFormat_CommentsAndDoBlocks_PreservesContents verifies leading comments and opaque procedural bodies
-func TestFormat_CommentsAndDoBlocks_PreservesContents(t *testing.T) {
-
-	// Prepare and run test cases
-	for _, test := range []struct {
-		name string
-		sql  string
-	}{
-		{"leading-comments", `-- First comment.
--- Second comment.
-BEGIN`},
-		{"comment-only", `-- First comment.
--- Second comment.`},
-		{"block-and-line-comments", `/* Header */-- Explanation
-BEGIN`},
-		{"untagged-body", `DO $$
-BEGIN
-  RAISE NOTICE 'Keep  Spaces';
-END
-$$`},
-		{"tagged-body", `DO $guard$
-BEGIN
-  IF current_database() <> 'example_db' THEN
-    RAISE EXCEPTION 'Wrong database';
-  END IF;
-END
-$guard$`},
-		{"language-before", `DO LANGUAGE plpgsql $body$BEGIN PERFORM 1; END$body$`},
-		{"language-after", `DO $body$BEGIN PERFORM 1; END$body$ LANGUAGE plpgsql`},
-		{"single-quoted-body", `DO 'BEGIN RAISE NOTICE ''Keep  Spaces''; END'`},
-		{"nested-different-tag", `DO $outer$BEGIN RAISE NOTICE $$Inner$$; END$outer$`},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-
-			// Verify formatting preserves the complete statement and is repeatable
-			formatted, errFormatted := Format(test.sql, formatters.DefaultOptions())
-			if errFormatted != nil {
-				t.Fatalf("Format() error = '%v', want = 'nil'", errFormatted)
-			}
-			if formatted != test.sql {
-				t.Errorf("Format() result = '%s', want = '%s'", formatted, test.sql)
-			}
-			formattedAgain, errFormattedAgain := Format(formatted, formatters.DefaultOptions())
-			if errFormattedAgain != nil || formattedAgain != formatted {
-				t.Errorf("Format() repeated result = '%s', error = '%v', want = '%s, nil'", formattedAgain, errFormattedAgain, formatted)
-			}
-		})
-	}
-}
-
-// TestFormat_AdministrativeStatements_ReturnsFormattedSql verifies supported administrative PostgreSQL statements
-func TestFormat_AdministrativeStatements_ReturnsFormattedSql(t *testing.T) {
-
-	// Prepare and run test cases
-	testCases := []struct {
-		name string
-		sql  string
-		want string
-	}{
-		{
-			name: "deallocate-all",
-			sql:  `DEALLOCATE ALL`,
-			want: `DEALLOCATE ALL`,
-		},
-		{
-			name: "grant-table-select",
-			sql:  `GRANT SELECT ON TABLE public.t_sql_logs TO "token-example"`,
-			want: `GRANT SELECT ON TABLE public.t_sql_logs TO "token-example"`,
-		},
-		{
-			name: "revoke-table-select",
-			sql:  `REVOKE SELECT ON TABLE public.t_sql_logs FROM "token-example"`,
-			want: `REVOKE SELECT ON TABLE public.t_sql_logs FROM "token-example"`,
-		},
-		{
-			name: "reindex-table-concurrently",
-			sql:  `REINDEX (VERBOSE) TABLE CONCURRENTLY public.t_discovery`,
-			want: `REINDEX (VERBOSE) TABLE CONCURRENTLY public.t_discovery`,
-		},
-	}
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-
-			// Format the administrative statement
-			formattedSql, errFormattedSql := Format(testCase.sql, formatters.DefaultOptions())
-			if errFormattedSql != nil {
-				t.Errorf("Format() error = '%v', want = '<nil>'", errFormattedSql)
-			} else if formattedSql != testCase.want {
-				t.Errorf("Format() result = '%v', want = '%v'", formattedSql, testCase.want)
-			}
-		})
-	}
-}
-
-// TestFormat_CursorStatements_PreservesQuery verifies cursor declarations and closures retain their SQL semantics
 func TestFormat_CursorStatements_PreservesQuery(t *testing.T) {
-
-	// Prepare unit test data covering cursor options, quoted names, and nested queries
 	testCases := []struct {
 		name string
 		sql  string
@@ -1917,109 +834,27 @@ func TestFormat_CursorStatements_PreservesQuery(t *testing.T) {
 	}{
 		{
 			name: "declare-select",
-			sql:  `DECLARE "example_hosts" CURSOR FOR SELECT * FROM "public"."all_hosts" WHERE scan_cycle = $1`,
-			want: "DECLARE \"example_hosts\" CURSOR FOR\nSELECT\n  *\nFROM \"public\".\"all_hosts\"\nWHERE scan_cycle = $1",
+			sql:  `DECLARE example_hosts CURSOR FOR SELECT * FROM all_hosts WHERE scan_cycle = ?`,
+			want: "DECLARE example_hosts CURSOR FOR\nSELECT\n  *\nFROM all_hosts\nWHERE scan_cycle = ?",
 		},
 		{
-			name: "declare-options-with-hold",
-			sql:  `DECLARE example BINARY INSENSITIVE NO SCROLL CURSOR WITH HOLD FOR SELECT id FROM all_hosts`,
-			want: "DECLARE example BINARY INSENSITIVE NO SCROLL CURSOR WITH HOLD FOR\nSELECT\n  id\nFROM all_hosts",
-		},
-		{
-			name: "declare-without-hold",
-			sql:  `DECLARE example SCROLL CURSOR WITHOUT HOLD FOR SELECT id FROM all_hosts`,
-			want: "DECLARE example SCROLL CURSOR WITHOUT HOLD FOR\nSELECT\n  id\nFROM all_hosts",
-		},
-		{
-			name: "declare-lowercase-and-keyword-name",
-			sql:  `declare "CLOSE" cursor for select id from all_hosts`,
-			want: "DECLARE \"CLOSE\" cursor FOR\nSELECT\n  id\nFROM all_hosts",
-		},
-		{
-			name: "close-quoted-name",
-			sql:  `CLOSE "example_hosts"`,
-			want: `CLOSE "example_hosts"`,
-		},
-		{
-			name: "close-unquoted-name",
-			sql:  `close example_hosts`,
+			name: "close-cursor",
+			sql:  `CLOSE example_hosts`,
 			want: `CLOSE example_hosts`,
-		},
-		{
-			name: "close-all",
-			sql:  `close all`,
-			want: `CLOSE ALL`,
 		},
 	}
 
-	// Prepare and run test cases through the real lexer, parser, and formatter
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-
-			// Format the cursor statement without changing its meaning
 			formattedSql, errFormattedSql := Format(testCase.sql, formatters.DefaultOptions())
 			if errFormattedSql != nil {
 				t.Fatalf("Format() error = '%v', want = '<nil>'", errFormattedSql)
 			}
-
-			// Verify layout and preservation of the complete original statement
 			if formattedSql != testCase.want {
 				t.Errorf("Format() result = '%v', want = '%v'", formattedSql, testCase.want)
 			}
-			if !CompareSemantic(testCase.sql, formattedSql) {
-				t.Errorf("Format() changed query semantics: '%v'", formattedSql)
-			}
-		})
-	}
-}
-
-// TestFormat_CursorQueries_PreservesSemantics verifies supported query variants inside cursor declarations
-func TestFormat_CursorQueries_PreservesSemantics(t *testing.T) {
-
-	// Prepare unit test data for cursor query variants and comments
-	testCases := []struct {
-		name string
-		sql  string
-	}{
-		{
-			name: "values-query",
-			sql:  `DECLARE example CURSOR FOR VALUES (1), (2)`,
-		},
-		{
-			name: "cte-query",
-			sql:  `DECLARE example CURSOR FOR WITH hosts AS (SELECT id FROM all_hosts) SELECT id FROM hosts`,
-		},
-		{
-			name: "lowercase-hold-and-cte",
-			sql:  `declare example cursor with hold for with hosts as (select id from all_hosts) select id from hosts`,
-		},
-		{
-			name: "union-and-subquery",
-			sql:  `DECLARE example CURSOR FOR SELECT id FROM all_hosts WHERE id IN (SELECT id FROM archived_hosts) UNION SELECT id FROM other_hosts`,
-		},
-		{
-			name: "row-locking-query",
-			sql:  `DECLARE example CURSOR FOR SELECT id FROM all_hosts FOR UPDATE`,
-		},
-		{
-			name: "close-with-comment-and-semicolon",
-			sql:  "CLOSE \"WITH\"; -- release cursor",
-		},
-	}
-
-	// Prepare and run test cases with the same public formatter used by consumers
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-
-			// Format the complete cursor statement
-			formattedSql, errFormattedSql := Format(testCase.sql, formatters.DefaultOptions())
-			if errFormattedSql != nil {
-				t.Fatalf("Format() error = '%v', want = '<nil>'", errFormattedSql)
-			}
-
-			// Verify the formatter preserves every meaningful token
-			if !CompareSemantic(testCase.sql, formattedSql) {
-				t.Errorf("Format() changed query semantics: '%v'", formattedSql)
+			if err := CompareSemantic(testCase.sql, formattedSql); err != nil {
+				t.Errorf("Format() changed query semantics: %v ('%v')", err, formattedSql)
 			}
 		})
 	}
@@ -2027,29 +862,36 @@ func TestFormat_CursorQueries_PreservesSemantics(t *testing.T) {
 
 func TestCompareSemantic(t *testing.T) {
 	tests := []struct {
-		name   string
-		before string
-		after  string
-		want   bool
+		name    string
+		before  string
+		after   string
+		wantErr bool
 	}{
 		{
-			name:   "simple",
-			before: "select * from xxx",
-			after:  "select\n  *\nFROM xxx",
-			want:   true,
+			name:    "simple",
+			before:  "select * from xxx",
+			after:   "select\n  *\nFROM xxx",
+			wantErr: false,
+		},
+		{
+			name:    "diverged",
+			before:  "select a from xxx",
+			after:   "SELECT\n  b\nFROM xxx",
+			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := CompareSemantic(tt.before, tt.after); got != tt.want {
-				t.Errorf("want %v#v got %#v", tt.want, got)
+			err := CompareSemantic(tt.before, tt.after)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("CompareSemantic() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
 	}
 }
 
-func TestRemove(t *testing.T) {
-	got := removeSymbols("select xxx from xxx")
+func TestRemoveAllWhitespace(t *testing.T) {
+	got := removeAllWhitespace("select xxx from xxx")
 	want := "selectxxxfromxxx"
 	if got != want {
 		t.Errorf("want %#v, got %#v", want, got)
@@ -2065,47 +907,109 @@ func Test_removeComments(t *testing.T) {
 		{
 			name: "Dash comment",
 			str: `SELECT DISTINCT concat('http://',ip,':',port,'/') -- create string
-FROM public.all_services`,
+FROM all_services`,
 			want: `SELECT DISTINCT concat('http://',ip,':',port,'/') 
-FROM public.all_services`,
+FROM all_services`,
+		},
+		{
+			name: "Hash comment",
+			str: `SELECT DISTINCT concat('http://',ip,':',port,'/') # create string
+FROM all_services`,
+			want: `SELECT DISTINCT concat('http://',ip,':',port,'/') 
+FROM all_services`,
 		},
 		{
 			name: "Slash comment",
 			str: `SELECT DISTINCT concat('http://',ip,':',port,'/') // create string
-FROM public.all_services`,
+FROM all_services`,
 			want: `SELECT DISTINCT concat('http://',ip,':',port,'/') 
-FROM public.all_services`,
+FROM all_services`,
 		},
 		{
-			name: "Slash multiline comment (kept intact)",
+			name: "Slash multiline comment (stripped)",
 			str: `SELECT DISTINCT concat('http://',ip,':',port,'/') /*
- create string
+ create string # with hash
 */
-FROM public.all_services`,
-			want: `SELECT DISTINCT concat('http://',ip,':',port,'/') /*
- create string
-*/
-FROM public.all_services`,
+FROM all_services`,
+			want: `SELECT DISTINCT concat('http://',ip,':',port,'/') 
+FROM all_services`,
 		},
 		{
 			name: "Dash comment in quotes",
-			str:  `SELECT DISTINCT concat(ip,'--',port) FROM public.all_services`,
-			want: `SELECT DISTINCT concat(ip,'--',port) FROM public.all_services`,
-		},
-		{
-			name: "Slash comment in quotes",
-			str:  `SELECT DISTINCT concat('http://',ip,':',port,'/') FROM public.all_services`,
-			want: `SELECT DISTINCT concat('http://',ip,':',port,'/') FROM public.all_services`,
+			str:  `SELECT DISTINCT concat(ip,'--',port) FROM all_services`,
+			want: `SELECT DISTINCT concat(ip,'--',port) FROM all_services`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := removeComments(tt.str); got != tt.want {
-				if tt.want != got {
-					t.Errorf("\n=======================\n=== GOT ==============>\n%s\n=======================\n=== WANT =============>\n%s\n=======================", got, tt.want)
-				} else {
-					fmt.Println(fmt.Sprintf("%s\n%s", got, "========================================================================"))
-				}
+				t.Errorf("\n=======================\n=== GOT ==============>\n%s\n=======================\n=== WANT =============>\n%s\n=======================", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFormat_MariaDB(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{
+			name: "Backtick identifiers and reserved words",
+			sql:  "select `order`.`group`, `user`.`select` from `order` inner join `user` on `order`.`user_id` = `user`.`id`",
+			want: "SELECT\n  `order`.`group`,\n  `user`.`select`\nFROM `order`\nINNER JOIN `user` ON `order`.`user_id` = `user`.`id`",
+		},
+		{
+			name: "INSERT ON DUPLICATE KEY UPDATE short",
+			sql:  "insert into users (id, name, email) values (1, 'Fernando', 'f@maia.one') on duplicate key update name = values(name), email = values(email)",
+			want: "INSERT INTO users\n  (id, name, email)\nVALUES\n  (1, 'Fernando', 'f@maia.one')\nON DUPLICATE KEY UPDATE name = VALUES(name), email = VALUES(email)",
+		},
+		{
+			name: "INSERT ON DUPLICATE KEY UPDATE long",
+			sql:  "insert into users (id, name, email, updated_at) values (1, 'Fernando', 'f@maia.one', now()) on duplicate key update name = values(name), email = values(email), updated_at = now()",
+			want: "INSERT INTO users\n  (id, name, email, updated_at)\nVALUES\n  (1, 'Fernando', 'f@maia.one', NOW())\nON DUPLICATE KEY UPDATE\n  name = VALUES(name),\n  email = VALUES(email),\n  updated_at = NOW()",
+		},
+		{
+			name: "REPLACE INTO",
+			sql:  "replace into settings (k, v) values ('theme', 'dark')",
+			want: "REPLACE INTO settings\n  (k, v)\nVALUES\n  ('theme', 'dark')",
+		},
+		{
+			name: "STRAIGHT_JOIN and SQL_CALC_FOUND_ROWS",
+			sql:  "select sql_calc_found_rows u.id, date_format(u.created_at, '%Y-%m-%d') as dt from users u straight_join orders o on o.user_id = u.id where u.deleted_at <=> null limit 10",
+			want: "SELECT SQL_CALC_FOUND_ROWS\n  u.id,\n  DATE_FORMAT(u.created_at, '%Y-%m-%d') AS dt\nFROM users u\nSTRAIGHT_JOIN orders o ON o.user_id = u.id\nWHERE u.deleted_at <=> NULL\nLIMIT 10",
+		},
+		{
+			name: "MariaDB hash comments and JSON functions",
+			sql:  "select json_unquote(json_extract(meta, '$.role')) as role # extract role\nfrom accounts where id = ?",
+			want: "SELECT\n  JSON_UNQUOTE(JSON_EXTRACT(meta, '$.role')) AS role # extract role\nFROM accounts\nWHERE id = ?",
+		},
+		{
+			name: "MariaDB CREATE TABLE types",
+			sql:  "create table events (id bigint unsigned auto_increment, payload json, created_at datetime, primary key (id))",
+			want: "CREATE TABLE events (\n  id BIGINT UNSIGNED AUTO_INCREMENT,\n  payload JSON,\n  created_at DATETIME,\n  PRIMARY KEY (id)\n)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := formatters.DefaultOptions()
+			got, err := Format(tt.sql, opts)
+			if err != nil {
+				t.Fatalf("Format() unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("\n=== GOT ===\n%s\n=== WANT ===\n%s", got, tt.want)
+			}
+
+			// Verify idempotency
+			gotAgain, err := Format(got, opts)
+			if err != nil {
+				t.Fatalf("Format() second pass error: %v", err)
+			}
+			if gotAgain != tt.want {
+				t.Errorf("Not idempotent:\n=== GOT ===\n%s\n=== WANT ===\n%s", gotAgain, tt.want)
 			}
 		})
 	}

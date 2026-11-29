@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Type group formatter
@@ -71,23 +71,21 @@ func (formatter *Type) writeType(buf *bytes.Buffer, token, previousToken Token, 
 
 	// Any token following a line comment must start on a new line
 	if previousToken.IsLineComment() {
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 		return
 	}
 
 	// Write element
-	switch {
-	case token.Type == lexer.TYPE:
-		buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+	switch token.Type {
+	case lexer.TYPE:
+		fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
 
 	// Write comma token values or subsequent one
-	case token.Type == lexer.COMMA: // Write comma token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+	case lexer.COMMA: // Write comma token without whitespace
+		buf.WriteString(token.Value)
 
 	// Write common token values
-	case strings.HasPrefix(token.Value, "::"):
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
 	default:
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+		buf.WriteString(token.Value)
 	}
 }

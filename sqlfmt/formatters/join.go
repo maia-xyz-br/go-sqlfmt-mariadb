@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Join group formatter
@@ -78,9 +78,9 @@ func (formatter *Join) writeJoin(buf *bytes.Buffer, token, previousToken Token, 
 	// Any token following a line comment must start on a new line
 	if previousToken.IsLineComment() {
 		if token.Type == lexer.ON || token.Type == lexer.USING {
-			buf.WriteString(fmt.Sprintf("%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value))
+			fmt.Fprintf(buf, "%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value)
 		} else {
-			buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+			fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 		}
 		return
 	}
@@ -88,14 +88,12 @@ func (formatter *Join) writeJoin(buf *bytes.Buffer, token, previousToken Token, 
 	// Write element
 	switch {
 	case position == 0 && token.IsJoinStart():
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 	case token.Type == lexer.ON || token.Type == lexer.USING:
-		buf.WriteString(fmt.Sprintf(" %s", token.Value))
+		fmt.Fprintf(buf, " %s", token.Value)
 
 	// Write common token values
-	case strings.HasPrefix(token.Value, "::"):
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
 	default:
-		buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+		fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
 	}
 }

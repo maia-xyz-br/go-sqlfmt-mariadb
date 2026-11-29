@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
-	"github.com/noneymous/go-sqlfmt/sqlfmt"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/formatters"
 	"io"
 	"log"
 	"os"
@@ -13,11 +11,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 )
 
 var (
-	// Main operation modes
-	list    = flag.Bool("l", false, "list files whose formatting differs from goreturns's")
+	list    = flag.Bool("l", false, "list files whose formatting differs from sqlfmt's")
 	write   = flag.Bool("w", false, "write result to (source) file instead of stdout")
 	doDiff  = flag.Bool("d", false, "display diffs instead of rewriting files")
 	options = &formatters.Options{
@@ -30,19 +30,16 @@ var (
 
 func init() {
 	flag.StringVar(&options.Padding, "padding", "", "define a string to use for left-padding the output.")
-	flag.StringVar(&options.Indent, "indent", "", "define a string to use for indentation.")
-	flag.StringVar(&options.Newline, "newline", "", "define a string to use for line breaks.")
-	flag.StringVar(&options.Whitespace, "whitespace", "", "define a string to use as a whitespace between values.")
+	flag.StringVar(&options.Indent, "indent", "  ", "define a string to use for indentation.")
+	flag.StringVar(&options.Newline, "newline", "\n", "define a string to use for line breaks.")
+	flag.StringVar(&options.Whitespace, "whitespace", " ", "define a string to use as a whitespace between values.")
 }
 
 func main() {
-
-	// Initialize
 	runtime.GOMAXPROCS(runtime.NumCPU())
 	flag.Usage = usage
 	flag.Parse()
 
-	// Process if user is piping source into go-sqlfmt
 	if flag.NArg() == 0 {
 		if info, _ := os.Stdin.Stat(); !isPipeInput(info) {
 			flag.Usage()
@@ -57,7 +54,6 @@ func main() {
 		return
 	}
 
-	// Process according to command line arguments
 	for i := 0; i < flag.NArg(); i++ {
 		path := flag.Arg(i)
 		switch dir, errStat := os.Stat(path); {
@@ -67,9 +63,8 @@ func main() {
 			walkDir(path)
 		default:
 			if isGoFile(dir) {
-				errParse := processFile(path, nil, os.Stdout)
-				if errParse != nil {
-					log.Fatal(errParse)
+				if err := processFile(path, nil, os.Stdout); err != nil {
+					log.Fatal(err)
 				}
 			}
 		}
@@ -86,22 +81,20 @@ func isPipeInput(info os.FileInfo) bool {
 }
 
 func processFile(filename string, in io.Reader, out io.Writer) error {
+	var src []byte
+	var err error
 	if in == nil {
-		f, errOpen := os.Open(filename)
-		if errOpen != nil {
-			return errOpen
-		}
-		in = f
+		src, err = os.ReadFile(filename)
+	} else {
+		src, err = io.ReadAll(in)
+	}
+	if err != nil {
+		return err
 	}
 
-	src, errRead := io.ReadAll(in)
-	if errRead != nil {
-		return errRead
-	}
-
-	res, errParse := sqlfmt.FormatFile(filename, src, options)
-	if errParse != nil {
-		return errParse
+	res, err := sqlfmt.FormatFile(filename, src, options)
+	if err != nil {
+		return err
 	}
 
 	if !bytes.Equal(src, res) {
@@ -109,8 +102,8 @@ func processFile(filename string, in io.Reader, out io.Writer) error {
 			_, _ = fmt.Fprintln(out, filename)
 		}
 		if *write {
-			if errRead = os.WriteFile(filename, res, 0); errRead != nil {
-				return errRead
+			if err := os.WriteFile(filename, res, 0644); err != nil {
+				return err
 			}
 		}
 		if *doDiff {
@@ -118,13 +111,12 @@ func processFile(filename string, in io.Reader, out io.Writer) error {
 			if errDiff != nil {
 				return errDiff
 			}
-			fmt.Printf("diff %s gofmt/%s\n", filename, filename)
+			fmt.Printf("diff %s sqlfmt/%s\n", filename, filename)
 			_, _ = out.Write(data)
 		}
 		if !*list && !*write && !*doDiff {
-			_, errRead = out.Write(res)
-			if errRead != nil {
-				return errRead
+			if _, err := out.Write(res); err != nil {
+				return err
 			}
 		}
 	}
@@ -150,7 +142,6 @@ func visitFile(path string, info os.FileInfo, err error) error {
 	return nil
 }
 
-// diff compares two byte sequences and generates a diff report utilizing temporary files
 func diff(b1, b2 []byte) ([]byte, error) {
 	f1, errCreate := os.CreateTemp("", "sqlfmt")
 	if errCreate != nil {
@@ -171,8 +162,6 @@ func diff(b1, b2 []byte) ([]byte, error) {
 
 	data, errCommand := exec.Command("diff", "-u", f1.Name(), f2.Name()).CombinedOutput()
 	if len(data) == 0 {
-		// diff exits with a non-zero status when the files don't match.
-		// Ignore that failure as long as we get output.
 		return nil, errCommand
 	}
 	return data, nil

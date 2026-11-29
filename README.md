@@ -1,133 +1,136 @@
-# sqlfmt
-
-[![Go Report Card](https://goreportcard.com/badge/github.com/noneymous/go-sqlfmt)](https://goreportcard.com/report/github.com/noneymous/go-sqlfmt)
+# go-sqlfmt-mariadb
 
 ## Description
 
-Sqlfmt formats SQL queries or SQL statements in  `.go` files into a consistent format.
+`go-sqlfmt-mariadb` formats embedded SQL queries inside `.go` files (and raw SQL strings via its Go API) into a consistent, readable style tailored specifically for **MariaDB SQL**.
 
-This is a fork of https://github.com/kanmu/go-sqlfmt which seems to abandoned. 
-Some of its open pull requests were applied too. 
-The complete code was simplified, cleaned up and restructured.
+### MariaDB Support
 
-## Example Usage Go String
+Beyond standard SQL clauses, this fork adds support for MariaDB-specific syntax, keywords, functions, and data types:
 
-```go
-import "github.com/noneymous/go-sqlfmt/sqlfmt"
+- **Identifiers & Comments:** Backtick-quoted identifiers (`` `table`.`column` ``, including escaped `` `` ``), `#` single-line comments, `--`, `//`, and `/* ... */` block comments.
+- **DML & Clauses:** `INSERT ... ON DUPLICATE KEY UPDATE`, `REPLACE INTO`, `INSERT ... RETURNING`, `STRAIGHT_JOIN`, `SQL_CALC_FOUND_ROWS`, `SQL_NO_CACHE`, `SQL_CACHE`, `HIGH_PRIORITY`, `LOW_PRIORITY`, `DELAYED`, `QUICK`, `IGNORE`, `USE`, and `LOCK IN SHARE MODE`.
+- **Operators & Variables:** MariaDB NULL-safe equality (`<=>`), bitwise shifts (`<<`, `>>`), user variable assignments (`:=`), and compact `user@host` identifiers (`'app_user'@'localhost'`).
+- **Functions & Types:** Built-in MariaDB JSON (`JSON_VALUE`, `JSON_EXTRACT`, `JSON_UNQUOTE`, `JSON_EXISTS`, etc.), date/time, string, crypto, window, and niladic functions (`CURRENT_TIMESTAMP`, `LOCALTIME`, etc.), plus MariaDB column types and attributes (`TINYINT`, `MEDIUMINT`, `BIGINT`, `LONGTEXT`, `LONGBLOB`, `DATETIME`, `ENUM`, `JSON`, `UUID`, `INET4`, `INET6`, `UNSIGNED`, `ZEROFILL`, `AUTO_INCREMENT`).
 
-sql := `
-  select xxx ,xxx ,xxx
-  , case
-  when xxx is null then xxx
-  else true
-  end as xxx
-  from xxx as xxx join xxx on xxx = xxx join xxx as xxx on xxx = xxx
-  left outer join xxx as xxx
-  on xxx = xxx
-  where xxx in ( select xxx from ( select xxx from xxx ) as xxx where xxx = xxx )
-  order by xxx
-`
+### Credits & History
 
-sqlFormatted, errFormat := sqlfmt.Format(sql, &sqlfmt.Options{})
-if errFormat != nil {
-    return
-}
-```
+This repository is a MariaDB-focused fork of [noneymous/go-sqlfmt](https://github.com/noneymous/go-sqlfmt), which cleaned up, simplified, and restructured the original codebase created by [kanmu/go-sqlfmt](https://github.com/kanmu/go-sqlfmt). Special thanks to both `noneymous` and `kanmu` for building and maintaining the foundation this project builds upon.
 
 ## Installation
 
+Install the CLI binary:
+
 ```bash
-go get github.com/noneymous/go-sqlfmt/cmd/sqlfmt
+go install [github.com/maia-xyz-br/go-sqlfmt-mariadb@latest](https://github.com/maia-xyz-br/go-sqlfmt-mariadb@latest)
 ```
 
-## Example .go File
+Or add the library to your Go module:
 
-_Unformatted SQL in a `.go` file_
+```bash
+go get [github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt](https://github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt)
+```
+
+## Example Usage (Go String)
 
 ```go
 package main
 
 import (
-	"database/sql"
+	"fmt"
+
+	"[github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt](https://github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt)"
+	"[github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters](https://github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters)"
 )
 
+func main() {
+	sql := `
+		insert into users (id, name, email, updated_at)
+		values (1, 'Alice', 'alice@example.com', now())
+		on duplicate key update name = values(name), email = values(email), updated_at = now()
+	`
 
-func sendSQL() int {
+	formatted, err := sqlfmt.Format(sql, formatters.DefaultOptions())
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Println(formatted)
+}
+```
+
+Output:
+
+```sql
+INSERT INTO users
+  (id, name, email, updated_at)
+VALUES
+  (1, 'Alice', 'alice@example.com', NOW())
+ON DUPLICATE KEY UPDATE
+  name = VALUES(name),
+  email = VALUES(email),
+  updated_at = NOW()
+```
+
+## Example Usage (`.go` Files)
+
+Format `.go` files or entire directories recursively:
+
+```bash
+# Print formatted Go source to stdout
+go-sqlfmt-mariadb main.go
+
+# Rewrite .go files in place
+go-sqlfmt-mariadb -w ./internal/repository
+
+# List .go files with unformatted SQL
+go-sqlfmt-mariadb -l .
+```
+
+### CLI Flags
+
+```text
+  -l    list files whose formatting differs from sqlfmt's
+  -d    display diffs instead of rewriting files
+  -w    write result to (source) file instead of stdout
+  -padding string
+        define a string to use for left-padding the output
+  -indent string
+        define a string to use for indentation (default "  ")
+  -newline string
+        define a string to use for line breaks (default "\n")
+  -whitespace string
+        define a string to use as a whitespace between values (default " ")
+```
+
+### How `.go` File Formatting Works
+
+When scanning `.go` files, `sqlfmt` inspects calls to **`QueryRow`**, **`Query`**, and **`Exec`** from `"database/sql"` and formats string literals passed as the first argument:
+
+```go
+func sendSQL(db *sql.DB) int {
 	var id int
-	var db *sql.DB
-	db.QueryRow(`
-	select xxx ,xxx ,xxx
-	, case
-	when xxx is null then xxx
-	else true
-end as xxx
-from xxx as xxx join xxx on xxx = xxx join xxx as xxx on xxx = xxx
-left outer join xxx as xxx
-on xxx = xxx
-where xxx in ( select xxx from ( select xxx from xxx ) as xxx where xxx = xxx )
-and xxx in ($2, $3) order by xxx`).Scan(&id)
+	db.QueryRow(`select id from users where status <=> null`).Scan(&id)
 	return id
 }
 ```
 
-## Example Usage .go File
+becomes:
 
-Provide flags and input files or directory
-  ```bash
-  $ sqlfmt -w input_file.go 
-  ```
-
-## Flags Usage .go File
-```
-  -l
-		Do not print reformatted sources to standard output.
-		If a file's formatting is different from src, print its name
-		to standard output.
-  -d
-		Do not print reformatted sources to standard output.
-		If a file's formatting is different than src, print diffs
-		to standard output.
-  -w
-                Do not print reformatted sources to standard output.
-                If a file's formatting is different from src, overwrite it
-                with gofmt style.
-  -distance     
-                Write the distance from the edge to the begin of SQL statements
+```go
+func sendSQL(db *sql.DB) int {
+	var id int
+	db.QueryRow(`SELECT
+  id
+FROM users
+WHERE status <=> NULL`).Scan(&id)
+	return id
+}
 ```
 
-## Limitations Usage .go File
-
-The `sqlfmt` is currently only able to format SQL statements in **`QueryRow`**, **`Query`**, **`Exec`**  functions from the `"database/sql"` package.
-
-The following SQL statements will be formatted
-
-  ```go
-  func sendSQL() int {
-  	var id int
-  	var db *sql.DB
-  	db.QueryRow(`select xxx from xxx`).Scan(&id)
-  	return id
-  }
-  ```
-  
-  to
-
-  ```go
-  func sendSQL() int {
-  	var id int
-  	var db *sql.DB
-  	db.QueryRow(`
-SELECT
-  xxx
-FROM xxx`).Scan(&id)
-  	return id
-  }
-  ```
-  
 ## Contribution
 
-Thank you for thinking of contributing to the sqlfmt!
-Pull Requests are welcome!
+Contributions and bug reports for additional MariaDB syntax and edge cases are welcome! Feel free to open an issue or submit a Pull Request.
 
 ## License
 

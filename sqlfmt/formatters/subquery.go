@@ -2,7 +2,7 @@ package formatters
 
 import (
 	"bytes"
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Subquery formatters

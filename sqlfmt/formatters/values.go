@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Values group formatter
@@ -19,6 +19,8 @@ type Values struct {
 func (formatter *Values) Format(buf *bytes.Buffer, parent []Formatter, parentIdx int) error {
 
 	// Prepare short variables for better visibility
+	var INDENT = formatter.Indent
+	var NEWLINE = formatter.Newline
 	var WHITESPACE = formatter.Whitespace
 
 	// Preprocess punctuation and enrich with surrounding information
@@ -36,15 +38,32 @@ func (formatter *Values) Format(buf *bytes.Buffer, parent []Formatter, parentIdx
 			formatter.WriteValues(buf, token, previousToken, formatter.IndentLevel)
 			previousToken = token
 		} else {
+			if p, ok := el.(*Parenthesis); ok {
+				hasSubquery := false
+				for _, child := range p.Elements {
+					if _, isSub := child.(*Subquery); isSub {
+						hasSubquery = true
+						break
+					}
+				}
+				if !hasSubquery {
+					buf.WriteString(NEWLINE + strings.Repeat(INDENT, formatter.IndentLevel+1))
+					p.formatInlineRow(buf)
+					previousToken = Token{}
+					continue
+				}
+			}
 
 			// Break parenthesis group (list of values) into new line
 			switch v := el.(type) {
 			case *Parenthesis:
 				v.IsColumnArea = true
+				v.PositionInParent = i
 			}
 
 			// Recursively format nested elements
 			_ = el.Format(buf, elements, i)
+			previousToken = Token{}
 		}
 	}
 
@@ -77,18 +96,18 @@ func (formatter *Values) WriteValues(buf *bytes.Buffer, token Token, previousTok
 
 	// Any token following a line comment must start on a new line
 	if previousToken.IsLineComment() {
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 		return
 	}
 
 	switch {
 	case token.ContinueNewline():
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 
 	// Write value
 	case token.Type == lexer.COMMA: // Write comma token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+		buf.WriteString(token.Value)
 	default:
-		buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+		fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
 	}
 }

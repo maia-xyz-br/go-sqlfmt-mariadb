@@ -1,7 +1,7 @@
 package sqlfmt
 
 import (
-	"github.com/noneymous/go-sqlfmt/sqlfmt/formatters"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/formatters"
 	"io"
 	"os"
 	"testing"
@@ -75,7 +75,7 @@ func parseQuery() int {
 				t.Errorf("FormatFile() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			if !(string(got) == tt.want) {
+			if string(got) != tt.want {
 				t.Errorf("FormatFile() error = \nwant %#v, \ngot  %#v", tt.want, string(got))
 			}
 		})

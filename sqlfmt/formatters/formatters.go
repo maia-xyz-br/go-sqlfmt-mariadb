@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Options to define output format of Formatters
@@ -41,7 +41,7 @@ type Token struct {
 
 // Format component accordingly with necessary indents, newlines,...
 func (formatter Token) Format(buf *bytes.Buffer, parent []Formatter, parentIdx int) error {
-	buf.WriteString(fmt.Sprintf("%s", formatter.Value))
+	buf.WriteString(formatter.Value)
 
 	// Standalone line comments must not consume the next comment or SQL statement
 	if formatter.IsLineComment() {
@@ -91,8 +91,8 @@ func (formatter Token) IsJoinStart() bool {
 func (formatter Token) ContinueNewline() bool {
 	var ttypes = []lexer.TokenType{
 		lexer.SELECT, lexer.FROM, lexer.ON, lexer.WHERE, lexer.HAVING, lexer.GROUP, lexer.ORDER, lexer.LIMIT, lexer.OFFSET,
-		lexer.FETCH, lexer.RETURNING, lexer.USING, lexer.UNION, lexer.INTERSECT, lexer.EXCEPT, lexer.UNION,
-		lexer.CREATE, lexer.UPDATE, lexer.SET, lexer.INSERT, lexer.VALUES, lexer.DELETE, lexer.DROP,
+		lexer.FETCH, lexer.RETURNING, lexer.USING, lexer.UNION, lexer.INTERSECT, lexer.EXCEPT,
+		lexer.CREATE, lexer.UPDATE, lexer.SET, lexer.INSERT, lexer.REPLACE, lexer.VALUES, lexer.DELETE, lexer.DROP, lexer.USE,
 	}
 	for _, v := range ttypes {
 		if formatter.Type == v {
@@ -106,11 +106,11 @@ func (formatter Token) ContinueNewline() bool {
 func (formatter Token) ContinueLine() bool {
 	return formatter.IsComparator() || formatter.Type == lexer.FROM || formatter.Type == lexer.WHERE ||
 		formatter.Type == lexer.EXISTS || formatter.Type == lexer.AS || formatter.Type == lexer.IN ||
-		formatter.Type == lexer.ON || formatter.Type == lexer.ANY || formatter.Type == lexer.ARRAY ||
+		formatter.Type == lexer.ON || formatter.Type == lexer.ANY ||
 		formatter.Type == lexer.AND || formatter.Type == lexer.OR
 }
 
-// IsLineComment returns true if token is a single-line comment (-- or //) as opposed to a block comment (/* */)
+// IsLineComment returns true if token is a single-line comment (--, //, or #) as opposed to a block comment (/* */)
 func (formatter Token) IsLineComment() bool {
 	return formatter.Type == lexer.COMMENT && !strings.HasPrefix(formatter.Value, "/*")
 }
@@ -187,8 +187,6 @@ func extractSurroundingArea(rs []Formatter, WHITESPACE string) (string, int, err
 			}
 			skipRange++
 		} else {
-			// TODO: should support group type in surrounding area?
-			// I have not encountered any groups in surrounding area so far
 			return "", -1, errors.New("group type is not supposed be here")
 		}
 	}
@@ -216,15 +214,11 @@ func write(
 	switch {
 	case token.ContinueNewline() && previousParentToken.Type != lexer.DELETE:
 		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
-	case token.Type == lexer.DO:
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, token.Value, WHITESPACE))
 	case token.Type == lexer.WITH:
 		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
 
 	// Write common token values
 	case token.Type == lexer.COMMA: // Write comma token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
-	case strings.HasPrefix(token.Value, "::"):
 		buf.WriteString(fmt.Sprintf("%s", token.Value))
 	default:
 
@@ -270,13 +264,11 @@ func writeWithComma(
 
 	// Write comma token values or subsequent one
 	case token.Type == lexer.COMMA: // Write comma token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+		buf.WriteString(token.Value)
 	case previousToken.Type == lexer.COMMA && hasMany && token.Type != lexer.COMMENT:
 		buf.WriteString(fmt.Sprintf("%s%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), INDENT, token.Value))
 
 	// Write common token values
-	case strings.HasPrefix(token.Value, "::"):
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
 	default:
 		buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
 	}

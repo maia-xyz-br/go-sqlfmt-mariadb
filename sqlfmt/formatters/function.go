@@ -5,15 +5,16 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 // Function group formatter
 type Function struct {
-	Elements     []Formatter
-	IndentLevel  int
-	*Options     // Options used later to format element
-	IsColumnArea bool
+	Elements       []Formatter
+	IndentLevel    int
+	*Options       // Options used later to format element
+	IsColumnArea   bool
+	NoLeadingSpace bool
 }
 
 // Format component accordingly with necessary indents, newlines,...
@@ -34,8 +35,11 @@ func (formatter *Function) Format(buf *bytes.Buffer, parent []Formatter, parentI
 
 		// Write element or recursively call its Format function
 		if token, ok := el.(Token); ok {
-			formatter.writeFunction(buf, token, previousToken, formatter.IndentLevel, formatter.IsColumnArea)
+			formatter.writeFunction(buf, token, previousToken, formatter.IndentLevel, formatter.IsColumnArea, formatter.NoLeadingSpace)
 		} else {
+			if fn, ok := el.(*Function); ok && previousToken.Type == lexer.STARTPARENTHESIS {
+				fn.NoLeadingSpace = true
+			}
 
 			// Recursively format nested elements
 			_ = el.Format(buf, elements, i)
@@ -69,7 +73,7 @@ func (formatter *Function) AddIndent(lev int) {
 	}
 }
 
-func (formatter *Function) writeFunction(buf *bytes.Buffer, token, previousToken Token, indent int, isColumnArea bool) {
+func (formatter *Function) writeFunction(buf *bytes.Buffer, token, previousToken Token, indent int, isColumnArea bool, noLeadingSpace bool) {
 
 	// Prepare short variables for better visibility
 	var INDENT = formatter.Indent
@@ -78,25 +82,25 @@ func (formatter *Function) writeFunction(buf *bytes.Buffer, token, previousToken
 
 	// Any token following a line comment must start on a new line
 	if previousToken.IsLineComment() {
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
 		return
 	}
 
 	// Write element
 	switch {
 	case token.Type == lexer.FUNCTION && isColumnArea: // Write function name token to new line in SELECT clause
-		buf.WriteString(fmt.Sprintf("%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value))
+		fmt.Fprintf(buf, "%s%s%s", NEWLINE, strings.Repeat(INDENT, indent), token.Value)
+	case token.Type == lexer.FUNCTION && noLeadingSpace: // Nested function directly after '('
+		buf.WriteString(token.Value)
 	case token.Type == lexer.STARTPARENTHESIS || token.Type == lexer.ENDPARENTHESIS: // Write function's parentheses without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
-	case previousToken.Type == lexer.STARTPARENTHESIS: // Write first function value token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+		buf.WriteString(token.Value)
 
 	// Write common token values
 	case token.Type == lexer.COMMA: // Write comma token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
-	case strings.HasPrefix(token.Value, "::"): // Write cast token without whitespace
-		buf.WriteString(fmt.Sprintf("%s", token.Value))
+		buf.WriteString(token.Value)
+	case previousToken.Type == lexer.STARTPARENTHESIS:
+		buf.WriteString(token.Value)
 	default:
-		buf.WriteString(fmt.Sprintf("%s%s", WHITESPACE, token.Value))
+		fmt.Fprintf(buf, "%s%s", WHITESPACE, token.Value)
 	}
 }

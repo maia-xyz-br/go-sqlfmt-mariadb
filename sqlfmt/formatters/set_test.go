@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/noneymous/go-sqlfmt/sqlfmt/lexer"
+	"github.com/maia-xyz-br/go-sqlfmt-mariadb/sqlfmt/lexer"
 )
 
 func TestFormatSet(t *testing.T) {
@@ -21,9 +21,9 @@ func TestFormatSet(t *testing.T) {
 				Token{Options: options, Token: lexer.Token{Type: lexer.SET, Value: "SET"}},
 				Token{Options: options, Token: lexer.Token{Type: lexer.IDENT, Value: "something1"}},
 				Token{Options: options, Token: lexer.Token{Type: lexer.IDENT, Value: "="}},
-				Token{Options: options, Token: lexer.Token{Type: lexer.IDENT, Value: "$1"}},
+				Token{Options: options, Token: lexer.Token{Type: lexer.IDENT, Value: "?"}},
 			},
-			want: "\nSET\n  something1 = $1",
+			want: "\nSET\n  something1 = ?",
 		},
 	}
 	for _, tt := range tests {
@@ -36,7 +36,7 @@ func TestFormatSet(t *testing.T) {
 			if tt.want != got {
 				t.Errorf("\n=======================\n=== WANT =============>\n%s\n=======================\n=== GOT ==============>\n%s\n=======================", tt.want, got)
 			} else {
-				fmt.Println(fmt.Sprintf("%s\n%s", got, "========================================================================"))
+				fmt.Printf("%s\n%s\n", got, "========================================================================")
 			}
 		})
 	}

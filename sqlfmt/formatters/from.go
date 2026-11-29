@@ -25,12 +25,10 @@ func (formatter *From) Format(buf *bytes.Buffer, parent []Formatter, parentIdx i
 		return err
 	}
 
-	// Get last token written by parent
+	// Get last token written by parent (unwrapping Generic if needed, e.g. DELETE)
 	var previousParentToken Token
 	if len(parent) > parentIdx && parentIdx > 0 {
-		if token, ok := parent[parentIdx-1].(Token); ok {
-			previousParentToken = token
-		}
+		previousParentToken = firstToken(parent[parentIdx-1])
 	}
 
 	// Iterate and write elements to the buffer. Recursively step into nested elements.
@@ -39,7 +37,11 @@ func (formatter *From) Format(buf *bytes.Buffer, parent []Formatter, parentIdx i
 
 		// Write element or recursively call its Format function
 		if token, ok := el.(Token); ok {
-			write(buf, INDENT, NEWLINE, WHITESPACE, token, previousToken, previousParentToken, formatter.IndentLevel, false)
+			if token.Value == "@" || previousToken.Value == "@" {
+				buf.WriteString(token.Value)
+			} else {
+				write(buf, INDENT, NEWLINE, WHITESPACE, token, previousToken, previousParentToken, formatter.IndentLevel, false)
+			}
 		} else {
 
 			// Recursively format nested elements
